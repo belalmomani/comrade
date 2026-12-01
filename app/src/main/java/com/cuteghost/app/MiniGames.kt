@@ -3,6 +3,7 @@ package com.cuteghost.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -2473,7 +2474,7 @@ private class AnimalSoundView(context: Context) : GameView(context) {
 // ============================================================ game 12: the ghost band
 
 /**
- * Two drums, a bell, a tambourine, a trumpet and a xylophone with four coloured bars. Every one makes its own sound when
+ * A little recording studio: two drums, a bell, a tambourine, a trumpet, a toy piano and a xylophone. Every one makes its own sound when
  * touched, and the ghost dances to each: it stomps on the big drum, hops on the small one, sways with the bell,
  * shakes with the tambourine, puffs up with the trumpet, and jumps higher or lower with the note of the bar. Sixteen touches make a song and give a star.
  */
@@ -2497,29 +2498,47 @@ private class BandView(context: Context) : GameView(context) {
     private var taps = 0
     private val goal = 16
     private var celebrate = 0f
+    private val keyPress = FloatArray(7)
+    private var onAir = 0f
+    private var bg: Bitmap? = null
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rainbow = intArrayOf(
+        Color.parseColor("#FF6B6B"), Color.parseColor("#FFA94D"), Color.parseColor("#FFD43B"),
+        Color.parseColor("#69DB7C"), Color.parseColor("#4DABF7"), Color.parseColor("#9775FA"),
+        Color.parseColor("#F783AC")
+    )
 
+    // The stage is a small recording studio: foam-panelled wall, a shelf with the hand instruments,
+    // the xylophone on its frame, a toy piano on a stand, and the drums on a rug.
     private fun gx(): Float = width / 2f
-    private fun gy(): Float = height * 0.31f
+    private fun gy(): Float = height * 0.25f
     private fun gr(): Float = min(width * 0.15f, 54f * d)
-    private fun bellX(): Float = width * 0.82f
-    private fun bellY(): Float = height * 0.13f
-    private fun bellS(): Float = 28f * d
-    private fun tambX(): Float = width * 0.17f
-    private fun tambY(): Float = height * 0.2f
+    private fun shelfY(): Float = height * 0.455f
+    private fun bellS(): Float = 25f * d
+    private fun bellX(): Float = width * 0.5f
+    private fun bellY(): Float = shelfY() - bellS()
     private fun tambR(): Float = 27f * d
-    private fun trumpX(): Float = width * 0.8f
-    private fun trumpY(): Float = height * 0.27f
-    private fun trumpS(): Float = 28f * d
+    private fun tambX(): Float = width * 0.19f
+    private fun tambY(): Float = shelfY() - tambR() * 1.1f
+    private fun trumpS(): Float = 27f * d
+    private fun trumpX(): Float = width * 0.77f
+    private fun trumpY(): Float = shelfY() - trumpS() * 0.5f
     private fun barX(i: Int): Float = width * (0.2f + 0.2f * i)
     private fun barW(): Float = width * 0.16f
-    private fun barTop(): Float = height * 0.52f
-    private fun barH(i: Int): Float = height * (0.2f - 0.02f * i)
+    private fun barTop(): Float = height * 0.505f
+    private fun barH(i: Int): Float = height * (0.145f - 0.012f * i)
+    private fun kbLeft(): Float = width * 0.09f
+    private fun kbGap(): Float = 3f * d
+    private fun kbKeyW(): Float = (width * 0.82f - 6f * kbGap()) / 7f
+    private fun kbTop(): Float = height * 0.675f
+    private fun kbH(): Float = height * 0.095f
+    private fun floorY(): Float = height * 0.8f
+    private fun bigR(): Float = min(width * 0.2f, 52f * d)
     private fun bigX(): Float = width * 0.3f
-    private fun bigY(): Float = height * 0.80f
-    private fun bigR(): Float = min(width * 0.2f, 62f * d)
+    private fun bigY(): Float = height * 0.93f - bigR() * 0.9f
+    private fun smallR(): Float = min(width * 0.14f, 38f * d)
     private fun smallX(): Float = width * 0.7f
-    private fun smallY(): Float = height * 0.82f
-    private fun smallR(): Float = min(width * 0.14f, 44f * d)
+    private fun smallY(): Float = height * 0.93f - smallR() * 0.9f
 
     override fun step(dt: Float) {
         if (moveT > 0f) {
@@ -2532,6 +2551,8 @@ private class BandView(context: Context) : GameView(context) {
         if (bellT > 0f) bellT = max(0f, bellT - dt)
         if (tambT > 0f) tambT = max(0f, tambT - dt)
         if (trumpT > 0f) trumpT = max(0f, trumpT - dt)
+        if (onAir > 0f) onAir = max(0f, onAir - dt)
+        for (i in 0 until 7) if (keyPress[i] > 0f) keyPress[i] = max(0f, keyPress[i] - dt)
         for (n in notes) {
             n.t += dt
             n.y -= 70f * d * dt
@@ -2556,6 +2577,7 @@ private class BandView(context: Context) : GameView(context) {
         moveType = kind
         moveParam = param
         moveT = 0.0001f
+        onAir = 1.6f
         notes.add(Note(x, y - 10f * d, color))
         taps++
         if (taps >= goal && celebrate <= 0f) {
@@ -2565,6 +2587,13 @@ private class BandView(context: Context) : GameView(context) {
     }
 
     private fun hitAt(x: Float, y: Float) {
+        if (y >= kbTop() && y <= kbTop() + kbH() && x >= kbLeft() && x <= kbLeft() + 7f * kbKeyW() + 6f * kbGap()) {
+            val k = ((x - kbLeft()) / (kbKeyW() + kbGap())).toInt().coerceIn(0, 6)
+            keyPress[k] = 0.25f
+            Sounds.playInstrument(context, Sounds.INSTR_PIANO, k)
+            played(6, k, kbLeft() + k * (kbKeyW() + kbGap()) + kbKeyW() / 2f, kbTop(), rainbow[k])
+            return
+        }
         if (abs(x - trumpX()) < trumpS() * 1.15f && abs(y - trumpY()) < trumpS() * 0.8f) {
             trumpT = 0.5f
             Sounds.playInstrument(context, Sounds.INSTR_TRUMPET)
@@ -2606,6 +2635,169 @@ private class BandView(context: Context) : GameView(context) {
             Sounds.playInstrument(context, Sounds.INSTR_BIG_DRUM)
             played(0, 0, bigX(), bigY() - bigR() * 0.4f, PALETTE[0])
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        buildBackground(w, h)
+    }
+
+    /** The still part of the studio is drawn once into a bitmap, so the animation stays light. */
+    private fun buildBackground(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bm)
+        val p = bgPaint
+        val wf = w.toFloat()
+        val hf = h.toFloat()
+        val floor = floorY()
+        p.style = Paint.Style.FILL
+        p.shader = null
+
+        // the wall: acoustic foam panels, each a little pyramid
+        p.color = Color.parseColor("#2A1F55")
+        c.drawRect(0f, 0f, wf, floor + 6f * d, p)
+        val cs = 44f * d
+        val tones = intArrayOf(Color.parseColor("#5A44A0"), Color.parseColor("#36276F"), Color.parseColor("#2A1F55"), Color.parseColor("#46338A"))
+        var y = 0f
+        while (y < floor) {
+            var x = 0f
+            while (x < wf) {
+                val cx = x + cs / 2f
+                val cy = y + cs / 2f
+                val corners = floatArrayOf(x, y, x + cs, y, x + cs, y + cs, x, y + cs)
+                for (k in 0 until 4) {
+                    helperPath.reset()
+                    helperPath.moveTo(corners[k * 2], corners[k * 2 + 1])
+                    helperPath.lineTo(corners[((k + 1) % 4) * 2], corners[((k + 1) % 4) * 2 + 1])
+                    helperPath.lineTo(cx, cy)
+                    helperPath.close()
+                    p.color = tones[k]
+                    c.drawPath(helperPath, p)
+                }
+                x += cs
+            }
+            y += cs
+        }
+
+        // a warm spotlight on the ghost
+        val lightBottom = gy() + gr() * 1.5f
+        p.shader = LinearGradient(wf / 2f, 0f, wf / 2f, lightBottom, Color.argb(95, 255, 243, 196), Color.argb(0, 255, 243, 196), Shader.TileMode.CLAMP)
+        helperPath.reset()
+        helperPath.moveTo(wf / 2f - 14f * d, 0f)
+        helperPath.lineTo(wf / 2f + 14f * d, 0f)
+        helperPath.lineTo(wf / 2f + wf * 0.42f, lightBottom)
+        helperPath.lineTo(wf / 2f - wf * 0.42f, lightBottom)
+        helperPath.close()
+        c.drawPath(helperPath, p)
+        p.shader = null
+
+        // the shelf with its brackets
+        val sy = shelfY()
+        p.color = Color.parseColor("#7A4B2A")
+        helperRect.set(wf * 0.06f, sy + 7f * d, wf * 0.94f, sy + 12f * d)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+        p.color = Color.parseColor("#A66E3F")
+        helperRect.set(wf * 0.06f, sy, wf * 0.94f, sy + 9f * d)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+        p.color = Color.parseColor("#5C3A22")
+        for (bx in floatArrayOf(wf * 0.14f, wf * 0.86f)) {
+            helperPath.reset()
+            helperPath.moveTo(bx - 7f * d, sy + 12f * d)
+            helperPath.lineTo(bx + 7f * d, sy + 12f * d)
+            helperPath.lineTo(bx, sy + 32f * d)
+            helperPath.close()
+            c.drawPath(helperPath, p)
+        }
+
+        // the xylophone frame, behind its bars
+        p.color = Color.parseColor("#8A5A3C")
+        helperRect.set(wf * 0.07f, barTop() + hf * 0.028f, wf * 0.93f, barTop() + hf * 0.028f + 6f * d)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+        helperRect.set(wf * 0.07f, barTop() + hf * 0.092f, wf * 0.93f, barTop() + hf * 0.092f + 6f * d)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+
+        // the toy piano stand
+        p.color = Color.parseColor("#1F1640")
+        val legBottom = hf * 0.9f
+        helperRect.set(kbLeft() - 2f * d, kbTop() + kbH(), kbLeft() + 5f * d, legBottom)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+        val kbRight = kbLeft() + 7f * kbKeyW() + 6f * kbGap()
+        helperRect.set(kbRight - 5f * d, kbTop() + kbH(), kbRight + 2f * d, legBottom)
+        c.drawRoundRect(helperRect, 3f * d, 3f * d, p)
+
+        // the floor and a rug under the drums
+        p.color = Color.parseColor("#B07A47")
+        c.drawRect(0f, floor, wf, hf, p)
+        p.color = Color.parseColor("#9A6838")
+        var fy = floor + 22f * d
+        while (fy < hf) {
+            c.drawRect(0f, fy, wf, fy + 2f * d, p)
+            fy += 22f * d
+        }
+        p.color = Color.parseColor("#8A5A3C")
+        c.drawRect(0f, floor, wf, floor + 5f * d, p)
+        p.color = Color.parseColor("#5B3FA0")
+        helperRect.set(wf * 0.04f, hf * 0.875f, wf * 0.96f, hf * 0.985f)
+        c.drawOval(helperRect, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 3f * d
+        p.color = Color.parseColor("#FFC93C")
+        helperRect.set(wf * 0.07f, hf * 0.887f, wf * 0.93f, hf * 0.973f)
+        c.drawOval(helperRect, p)
+        p.style = Paint.Style.FILL
+        bg = bm
+    }
+
+    /** The toy piano: seven wide keys with a coloured top, that go down when touched. */
+    private fun drawKeyboard(c: Canvas) {
+        val kw = kbKeyW()
+        val gap = kbGap()
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor("#2B1F55")
+        helperRect.set(kbLeft() - 8f * d, kbTop() - 10f * d, kbLeft() + 7f * kw + 6f * gap + 8f * d, kbTop() + kbH() + 8f * d)
+        c.drawRoundRect(helperRect, 12f * d, 12f * d, paint)
+        for (i in 0 until 7) {
+            val press = keyPress[i] / 0.25f
+            val x0 = kbLeft() + i * (kw + gap)
+            val top = kbTop() + press * 4f * d
+            paint.color = Color.parseColor("#FFFBF0")
+            helperRect.set(x0, top, x0 + kw, kbTop() + kbH())
+            c.drawRoundRect(helperRect, 6f * d, 6f * d, paint)
+            paint.color = rainbow[i]
+            helperRect.set(x0, top, x0 + kw, top + kbH() * 0.28f)
+            c.drawRoundRect(helperRect, 6f * d, 6f * d, paint)
+            if (press > 0f) {
+                paint.color = withAlpha(rainbow[i], (110f * press).toInt())
+                helperRect.set(x0, top, x0 + kw, kbTop() + kbH())
+                c.drawRoundRect(helperRect, 6f * d, 6f * d, paint)
+            }
+        }
+    }
+
+    /** The "ON AIR" sign above the stage: it lights up red while the band is playing. */
+    private fun drawOnAir(c: Canvas) {
+        val on = (onAir / 1.6f).coerceIn(0f, 1f)
+        val cx = width / 2f
+        val cy = 22f * d
+        val bw = 46f * d
+        val bh = 13f * d
+        paint.style = Paint.Style.FILL
+        if (on > 0f) {
+            paint.color = Color.argb((80f * on).toInt(), 255, 59, 59)
+            helperRect.set(cx - bw - 8f * d, cy - bh - 8f * d, cx + bw + 8f * d, cy + bh + 8f * d)
+            c.drawRoundRect(helperRect, bh + 8f * d, bh + 8f * d, paint)
+        }
+        paint.color = if (on > 0f) Color.parseColor("#FF3B3B") else Color.parseColor("#5A1E24")
+        helperRect.set(cx - bw, cy - bh, cx + bw, cy + bh)
+        c.drawRoundRect(helperRect, bh, bh, paint)
+        paint.color = if (on > 0f) Color.WHITE else Color.parseColor("#A0646B")
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = 12f * d
+        paint.isFakeBoldText = true
+        c.drawText("ON AIR", cx, cy + 4.3f * d, paint)
+        paint.isFakeBoldText = false
+        paint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawDrum(c: Canvas, cx: Float, cy: Float, r: Float, color: Int, press: Float) {
@@ -2756,18 +2948,15 @@ private class BandView(context: Context) : GameView(context) {
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(0f, 0f, 0f, h, Color.parseColor("#3A2B6B"), Color.parseColor("#7A5CC9"), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, paint)
-        paint.shader = null
-        // the stage floor and the curtains at the sides
-        paint.color = Color.parseColor("#B07A47")
-        canvas.drawRect(0f, h * 0.9f, w, h, paint)
-        paint.color = Color.parseColor("#C9322F")
-        helperRect.set(-w * 0.12f, -h * 0.05f, w * 0.1f, h * 0.9f)
-        canvas.drawRoundRect(helperRect, w * 0.1f, w * 0.1f, paint)
-        helperRect.set(w * 0.9f, -h * 0.05f, w * 1.12f, h * 0.9f)
-        canvas.drawRoundRect(helperRect, w * 0.1f, w * 0.1f, paint)
+        val back = bg
+        if (back != null) {
+            canvas.drawBitmap(back, 0f, 0f, null)
+        } else {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.parseColor("#2A1F55")
+            canvas.drawRect(0f, 0f, w, h, paint)
+        }
+        drawOnAir(canvas)
 
         // a dot for every two touches: the song grows
         val gap = 24f * d
@@ -2797,6 +2986,8 @@ private class BandView(context: Context) : GameView(context) {
             canvas.drawCircle(barX(i), top + barH(i) - 12f * d, 4f * d, paint)
         }
 
+        drawKeyboard(canvas)
+
         drawDrum(canvas, bigX(), bigY(), bigR(), Color.parseColor("#E5484D"), bigPress)
         drawDrum(canvas, smallX(), smallY(), smallR(), Color.parseColor("#4DA3FF"), smallPress)
 
@@ -2815,6 +3006,10 @@ private class BandView(context: Context) : GameView(context) {
             }
             1 -> dy = -abs(sin(PI.toFloat() * u)) * gr() * 0.5f
             2 -> rot = sin(u * 12.566f) * 14f * (1f - u)
+            6 -> {
+                dy = -sin(PI.toFloat() * u) * gr() * (0.25f + 0.07f * moveParam)
+                rot = (moveParam - 3f) * 4f * sin(PI.toFloat() * u)
+            }
             5 -> {
                 val e = sin(PI.toFloat() * u)
                 sx = 1f + 0.12f * e

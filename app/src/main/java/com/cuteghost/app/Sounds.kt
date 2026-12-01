@@ -226,6 +226,9 @@ object Sounds {
     const val INSTR_XYLO = 3
     const val INSTR_TAMBOURINE = 4
     const val INSTR_TRUMPET = 5
+    const val INSTR_PIANO = 6
+
+    private val pianoNotes = floatArrayOf(523.25f, 587.33f, 659.25f, 698.46f, 783.99f, 880.00f, 987.77f)
 
     private val xyloNotes = floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f)
     private val instrCache = HashMap<Int, ShortArray>()
@@ -299,6 +302,7 @@ object Sounds {
             INSTR_BELL -> 1400
             INSTR_TAMBOURINE -> 700
             INSTR_TRUMPET -> 650
+            INSTR_PIANO -> 1000
             else -> 800
         }
         val b = FloatArray(RATE * ms / 1000)
@@ -316,6 +320,15 @@ object Sounds {
                 partial(b, 0, 1000, 1760f, 0.3f, 4f)
                 partial(b, 0, 800, 2429f, 0.22f, 5f)
                 partial(b, 0, 500, 4752f, 0.12f, 8f)
+            }
+            INSTR_PIANO -> {
+                // a soft toy-piano note: a clear tone with a few overtones that fade, and a tiny hammer tick
+                val f = pianoNotes[note.coerceIn(0, pianoNotes.size - 1)]
+                partial(b, 0, 1000, f, 0.55f, 4.5f)
+                partial(b, 0, 650, f * 2f, 0.26f, 7f)
+                partial(b, 0, 420, f * 3f, 0.12f, 10f)
+                partial(b, 0, 260, f * 4f, 0.06f, 14f)
+                snap(b, 0, 15, 0.06f, 120f)
             }
             INSTR_TRUMPET -> {
                 // a soft, funny "toot-toot": a short low note and a longer higher one
@@ -452,7 +465,7 @@ object Sounds {
     }
 
     /**
-     * Plays one note of the band: a big drum, a small drum, the bell, the tambourine, the trumpet or a xylophone bar (note 0 to 3).
+     * Plays one note of the band: a big drum, a small drum, the bell, the tambourine, the trumpet, a xylophone bar (note 0 to 3) or a piano key (note 0 to 6).
      * Unlike the other sounds it may be played as often as the child touches, but it follows the sound level.
      */
     fun playInstrument(context: Context, kind: Int, note: Int = 0) {
