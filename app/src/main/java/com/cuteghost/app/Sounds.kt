@@ -224,6 +224,8 @@ object Sounds {
     const val INSTR_SMALL_DRUM = 1
     const val INSTR_BELL = 2
     const val INSTR_XYLO = 3
+    const val INSTR_TAMBOURINE = 4
+    const val INSTR_TRUMPET = 5
 
     private val xyloNotes = floatArrayOf(523.25f, 659.25f, 783.99f, 1046.5f)
     private val instrCache = HashMap<Int, ShortArray>()
@@ -273,11 +275,30 @@ object Sounds {
         }
     }
 
+    /** A gentle brass note: a few harmonics, a quick soft start, a little wobble after the start. */
+    private fun brass(b: FloatArray, startMs: Int, durMs: Int, f: Float, vol: Float) {
+        val start = RATE * startMs / 1000
+        val n = RATE * durMs / 1000
+        var ph = 0.0
+        for (i in 0 until n) {
+            val idx = start + i
+            if (idx >= b.size) break
+            val t = i / RATE.toFloat()
+            val vib = if (t > 0.12f) sin(2.0 * PI * 5.5 * t) * 0.006 else 0.0
+            ph += 2.0 * PI * f * (1.0 + vib) / RATE
+            val env = minOf(1f, i / (0.03f * RATE), (n - i) / (0.07f * RATE))
+            val s = sin(ph) + 0.6 * sin(2.0 * ph) + 0.35 * sin(3.0 * ph) + 0.2 * sin(4.0 * ph) + 0.1 * sin(5.0 * ph)
+            b[idx] += (s * vol * env).toFloat()
+        }
+    }
+
     private fun makeInstrument(kind: Int, note: Int): ShortArray {
         val ms = when (kind) {
             INSTR_BIG_DRUM -> 600
             INSTR_SMALL_DRUM -> 320
             INSTR_BELL -> 1400
+            INSTR_TAMBOURINE -> 700
+            INSTR_TRUMPET -> 650
             else -> 800
         }
         val b = FloatArray(RATE * ms / 1000)
@@ -295,6 +316,22 @@ object Sounds {
                 partial(b, 0, 1000, 1760f, 0.3f, 4f)
                 partial(b, 0, 800, 2429f, 0.22f, 5f)
                 partial(b, 0, 500, 4752f, 0.12f, 8f)
+            }
+            INSTR_TRUMPET -> {
+                // a soft, funny "toot-toot": a short low note and a longer higher one
+                brass(b, 0, 180, 392f, 0.26f)
+                brass(b, 220, 380, 523.25f, 0.26f)
+            }
+            INSTR_TAMBOURINE -> {
+                // the soft skin, then the little metal jingles shaken one after another
+                hit(b, 0, 120, 340f, 220f, 0.28f, 32f)
+                for (k in 0 until 4) {
+                    val at = k * 55
+                    snap(b, at, 70, 0.22f, 40f)
+                    partial(b, at, 260, 5200f + k * 410f, 0.16f, 20f)
+                    partial(b, at, 220, 6900f + k * 530f, 0.12f, 24f)
+                    partial(b, at, 180, 8600f - k * 300f, 0.09f, 28f)
+                }
             }
             else -> {
                 val f = xyloNotes[note.coerceIn(0, xyloNotes.size - 1)]
@@ -415,7 +452,7 @@ object Sounds {
     }
 
     /**
-     * Plays one note of the band: a big drum, a small drum, the bell or a xylophone bar (note 0 to 3).
+     * Plays one note of the band: a big drum, a small drum, the bell, the tambourine, the trumpet or a xylophone bar (note 0 to 3).
      * Unlike the other sounds it may be played as often as the child touches, but it follows the sound level.
      */
     fun playInstrument(context: Context, kind: Int, note: Int = 0) {

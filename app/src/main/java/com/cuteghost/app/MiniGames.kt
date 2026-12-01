@@ -2473,9 +2473,9 @@ private class AnimalSoundView(context: Context) : GameView(context) {
 // ============================================================ game 12: the ghost band
 
 /**
- * Two drums, a bell and a xylophone with four coloured bars. Every one makes its own sound when touched,
- * and the ghost dances to each: it stomps on the big drum, hops on the small one, sways with the bell,
- * and jumps higher or lower with the note of the bar. Sixteen touches make a song and give a star.
+ * Two drums, a bell, a tambourine, a trumpet and a xylophone with four coloured bars. Every one makes its own sound when
+ * touched, and the ghost dances to each: it stomps on the big drum, hops on the small one, sways with the bell,
+ * shakes with the tambourine, puffs up with the trumpet, and jumps higher or lower with the note of the bar. Sixteen touches make a song and give a star.
  */
 private class BandView(context: Context) : GameView(context) {
 
@@ -2488,6 +2488,8 @@ private class BandView(context: Context) : GameView(context) {
     private var bigPress = 0f
     private var smallPress = 0f
     private var bellT = 0f
+    private var tambT = 0f
+    private var trumpT = 0f
     private var moveType = -1
     private var moveParam = 0
     private var moveT = 0f
@@ -2502,6 +2504,12 @@ private class BandView(context: Context) : GameView(context) {
     private fun bellX(): Float = width * 0.82f
     private fun bellY(): Float = height * 0.13f
     private fun bellS(): Float = 28f * d
+    private fun tambX(): Float = width * 0.17f
+    private fun tambY(): Float = height * 0.2f
+    private fun tambR(): Float = 27f * d
+    private fun trumpX(): Float = width * 0.8f
+    private fun trumpY(): Float = height * 0.27f
+    private fun trumpS(): Float = 28f * d
     private fun barX(i: Int): Float = width * (0.2f + 0.2f * i)
     private fun barW(): Float = width * 0.16f
     private fun barTop(): Float = height * 0.52f
@@ -2522,6 +2530,8 @@ private class BandView(context: Context) : GameView(context) {
         if (bigPress > 0f) bigPress = max(0f, bigPress - dt)
         if (smallPress > 0f) smallPress = max(0f, smallPress - dt)
         if (bellT > 0f) bellT = max(0f, bellT - dt)
+        if (tambT > 0f) tambT = max(0f, tambT - dt)
+        if (trumpT > 0f) trumpT = max(0f, trumpT - dt)
         for (n in notes) {
             n.t += dt
             n.y -= 70f * d * dt
@@ -2555,6 +2565,20 @@ private class BandView(context: Context) : GameView(context) {
     }
 
     private fun hitAt(x: Float, y: Float) {
+        if (abs(x - trumpX()) < trumpS() * 1.15f && abs(y - trumpY()) < trumpS() * 0.8f) {
+            trumpT = 0.5f
+            Sounds.playInstrument(context, Sounds.INSTR_TRUMPET)
+            played(5, 0, trumpX() + trumpS() * 0.6f, trumpY() - trumpS() * 0.3f, PALETTE[1])
+            return
+        }
+        val tdx = x - tambX()
+        val tdy = y - tambY()
+        if (sqrt(tdx * tdx + tdy * tdy) < tambR() * 1.35f) {
+            tambT = 0.6f
+            Sounds.playInstrument(context, Sounds.INSTR_TAMBOURINE)
+            played(4, 0, tambX(), tambY(), PALETTE[3])
+            return
+        }
         val bdx = x - bellX()
         val bdy = y - bellY()
         if (sqrt(bdx * bdx + bdy * bdy) < bellS() * 1.3f) {
@@ -2608,6 +2632,84 @@ private class BandView(context: Context) : GameView(context) {
         paint.color = color
         c.drawOval(helperRect, paint)
         paint.style = Paint.Style.FILL
+    }
+
+    /** A little golden trumpet pointing right: a tube, a flared bell and three valves that go down when it toots. */
+    private fun drawTrumpet(c: Canvas, cx: Float, cy: Float, s: Float, press: Float) {
+        val pulse = (press / 0.5f).coerceIn(0f, 1f)
+        c.save()
+        c.scale(1f + 0.1f * pulse, 1f + 0.1f * pulse, cx, cy)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(50, 0, 0, 0)
+        helperRect.set(cx - s * 0.8f + 2f * d, cy - s * 0.08f + 4f * d, cx + s * 0.2f + 2f * d, cy + s * 0.08f + 4f * d)
+        c.drawRoundRect(helperRect, s * 0.08f, s * 0.08f, paint)
+        // the tube
+        paint.color = Color.parseColor("#FFC93C")
+        helperRect.set(cx - s * 0.8f, cy - s * 0.08f, cx + s * 0.25f, cy + s * 0.08f)
+        c.drawRoundRect(helperRect, s * 0.08f, s * 0.08f, paint)
+        // the flared bell
+        helperPath.reset()
+        helperPath.moveTo(cx + s * 0.15f, cy - s * 0.1f)
+        helperPath.lineTo(cx + s * 0.78f, cy - s * 0.46f)
+        helperPath.lineTo(cx + s * 0.78f, cy + s * 0.46f)
+        helperPath.lineTo(cx + s * 0.15f, cy + s * 0.1f)
+        helperPath.close()
+        c.drawPath(helperPath, paint)
+        paint.color = Color.parseColor("#E5A91E")
+        helperRect.set(cx + s * 0.68f, cy - s * 0.46f, cx + s * 0.88f, cy + s * 0.46f)
+        c.drawOval(helperRect, paint)
+        paint.color = Color.parseColor("#7A4B2A")
+        helperRect.set(cx + s * 0.74f, cy - s * 0.3f, cx + s * 0.86f, cy + s * 0.3f)
+        c.drawOval(helperRect, paint)
+        // the mouthpiece
+        paint.color = Color.parseColor("#E5A91E")
+        c.drawCircle(cx - s * 0.84f, cy, s * 0.11f, paint)
+        // three valves
+        for (k in 0 until 3) {
+            val vx = cx - s * 0.45f + k * s * 0.22f
+            val down = if (press > 0f && (k + (press * 10f).toInt()) % 2 == 0) s * 0.07f else 0f
+            paint.color = Color.parseColor("#E5A91E")
+            helperRect.set(vx - s * 0.05f, cy - s * 0.34f + down, vx + s * 0.05f, cy - s * 0.06f)
+            c.drawRoundRect(helperRect, s * 0.04f, s * 0.04f, paint)
+            paint.color = PALETTE[0]
+            c.drawCircle(vx, cy - s * 0.36f + down, s * 0.08f, paint)
+        }
+        paint.color = Color.argb(150, 255, 255, 255)
+        c.drawCircle(cx + s * 0.38f, cy - s * 0.18f, s * 0.05f, paint)
+        c.restore()
+    }
+
+    /** A tambourine: a wooden ring, a cream skin with coloured dots and little gold jingles that jiggle when shaken. */
+    private fun drawTambourine(c: Canvas, cx: Float, cy: Float, r: Float, shake: Float) {
+        c.save()
+        c.rotate(shake, cx, cy)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(50, 0, 0, 0)
+        c.drawCircle(cx + 2f * d, cy + 4f * d, r * 1.05f, paint)
+        paint.color = Color.parseColor("#FFF3D6")
+        c.drawCircle(cx, cy, r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = r * 0.28f
+        paint.color = Color.parseColor("#C98A4B")
+        c.drawCircle(cx, cy, r * 0.88f, paint)
+        paint.style = Paint.Style.FILL
+        for (k in 0 until 3) {
+            paint.color = PALETTE[k]
+            val a = k * 2.094f - 1.57f
+            c.drawCircle(cx + cos(a) * r * 0.36f, cy + sin(a) * r * 0.36f, r * 0.13f, paint)
+        }
+        for (k in 0 until 4) {
+            val a = k * 1.5708f + 0.785f
+            val jig = sin(clock * 40f + k * 1.7f) * r * 0.05f * (shake / 12f).coerceIn(0f, 1f)
+            val jx = cx + cos(a) * r * 0.88f + jig
+            val jy = cy + sin(a) * r * 0.88f
+            paint.color = Color.parseColor("#E5A91E")
+            c.drawCircle(jx - r * 0.1f, jy, r * 0.13f, paint)
+            c.drawCircle(jx + r * 0.1f, jy, r * 0.13f, paint)
+            paint.color = Color.argb(160, 255, 255, 255)
+            c.drawCircle(jx - r * 0.13f, jy - r * 0.04f, r * 0.04f, paint)
+        }
+        c.restore()
     }
 
     private fun drawBell(c: Canvas, cx: Float, cy: Float, s: Float, swing: Float) {
@@ -2676,6 +2778,8 @@ private class BandView(context: Context) : GameView(context) {
         }
 
         drawBell(canvas, bellX(), bellY(), bellS(), sin(clock * 14f) * 20f * (bellT / 1.2f))
+        drawTambourine(canvas, tambX(), tambY(), tambR(), sin(clock * 36f) * 12f * (tambT / 0.6f))
+        drawTrumpet(canvas, trumpX(), trumpY(), trumpS(), trumpT)
 
         // the xylophone
         for (i in 0 until 4) {
@@ -2711,6 +2815,16 @@ private class BandView(context: Context) : GameView(context) {
             }
             1 -> dy = -abs(sin(PI.toFloat() * u)) * gr() * 0.5f
             2 -> rot = sin(u * 12.566f) * 14f * (1f - u)
+            5 -> {
+                val e = sin(PI.toFloat() * u)
+                sx = 1f + 0.12f * e
+                sy = 1f + 0.12f * e
+                dy = -gr() * 0.12f * e
+            }
+            4 -> {
+                dy = -abs(sin(PI.toFloat() * u * 2f)) * gr() * 0.14f
+                rot = sin(u * 25f) * 10f * (1f - u)
+            }
             3 -> {
                 dy = -sin(PI.toFloat() * u) * gr() * (0.3f + 0.1f * moveParam)
                 rot = (moveParam - 1.5f) * 5f * sin(PI.toFloat() * u)
