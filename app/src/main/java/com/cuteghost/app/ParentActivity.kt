@@ -255,6 +255,9 @@ class ParentActivity : Activity() {
         col.addView(button("الإعدادات المتقدمة") {
             startActivity(Intent(this, MainActivity::class.java))
         })
+        col.addView(button("دخول الأدمن (للمطوّر)") {
+            startActivity(Intent(this, AdminLoginActivity::class.java))
+        })
 
         col.addView(button("إغلاق") { finish() }, topMargin(28))
 

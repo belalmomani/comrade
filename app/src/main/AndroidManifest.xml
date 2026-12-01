@@ -90,6 +90,12 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- Admin panel sign-in (developer tools; separate from the parents' panel) -->
+        <activity
+            android:name=".AdminLoginActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
         <service
             android:name=".ScreenLockService"
             android:exported="false"

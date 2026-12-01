@@ -23,6 +23,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     companion object {
+        const val EXTRA_ADMIN = "admin"
         private const val REQ_NOTIF = 101
         private const val PREFS = "ghost_prefs"
         private const val KEY_ASKED_NOTIF = "asked_notifications"
@@ -103,22 +104,29 @@ class MainActivity : Activity() {
 
         setupWardrobe()
         askNotificationPermissionOnce()
-        if (!BuildConfig.DEBUG) hideTestControls()
+        applyMode()
     }
 
-    /** Developer testing buttons exist only in debug builds; the store version never shows them. */
-    private fun hideTestControls() {
+    /**
+     * Two separate panels share this screen: the PARENTS' panel (default) and the ADMIN panel, which is only
+     * reached through the admin sign-in and additionally shows the developer tools (hatch, add stars, unlock all...).
+     */
+    private fun applyMode() {
+        val admin = intent?.getBooleanExtra(EXTRA_ADMIN, false) == true
+        findViewById<TextView>(R.id.mainTitle).text =
+            if (admin) "لوحة تحكم الأدمن" else "لوحة تحكم الأهل"
         val ids = intArrayOf(
             R.id.feedButton, R.id.drinkButton, R.id.eggButton, R.id.neglectButton, R.id.seasonButton,
             R.id.unlockAllButton, R.id.growButton, R.id.mischiefButton, R.id.giveButton, R.id.bathButton,
             R.id.brushButton, R.id.mysteryEggButton, R.id.peekButton, R.id.portalButton
         )
-        for (id in ids) findViewById<View>(id)?.visibility = View.GONE
+        for (id in ids) findViewById<View>(id)?.visibility = if (admin) View.VISIBLE else View.GONE
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyMode()
     }
 
     override fun onResume() {

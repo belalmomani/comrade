@@ -50,8 +50,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // Increase both numbers with every update uploaded to Google Play.
-        versionCode = 53
-        versionName = "6.9"
+        versionCode = 54
+        versionName = "7.0"
         buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
         buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
@@ -102,4 +102,7 @@ android {
 dependencies {
     // Google AdMob (a Google Play Families self-certified ads SDK)
     implementation("com.google.android.gms:play-services-ads:23.6.0")
+    // Newer versions of two libraries that AdMob pulls in at old versions (Play Console quality warning)
+    implementation("androidx.fragment:fragment:1.8.5")
+    implementation("androidx.activity:activity:1.9.3")
 }
