@@ -3135,6 +3135,7 @@ class MiniGameActivity : Activity() {
     }
 
     private var rounds = 0
+    private var mood = Music.NONE
 
     /** Leaving a game is a natural break: after a few rounds a short ad may appear (spacing and daily limits apply). */
     private fun leave() {
@@ -3162,9 +3163,19 @@ class MiniGameActivity : Activity() {
             MiniGames.GAME_PEEKABOO -> PeekabooView(this)
             else -> BubblesView(this)
         }
+        // The instruments and animal-sounds games make their own sounds, so they get no background music.
+        mood = when (game) {
+            MiniGames.GAME_BAND, MiniGames.GAME_ANIMALS -> Music.NONE
+            MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES, MiniGames.GAME_BALL,
+            MiniGames.GAME_BUTTERFLY -> Music.SUNNY
+            MiniGames.GAME_SHAPES, MiniGames.GAME_COLORS, MiniGames.GAME_WHICH,
+            MiniGames.GAME_COUNTING, MiniGames.GAME_CLASS -> Music.CALM
+            else -> Music.PLAYFUL
+        }
         view.onRound = {
             rounds += 1
             MiniGames.roundDone(this, game)
+            Music.win(this)
         }
         view.onStar = {
             Album.unlock(this, "discover_golden_bubble")
@@ -3185,5 +3196,20 @@ class MiniGameActivity : Activity() {
         setContentView(root)
         Edge.apply(this)
         InterstitialAds.preload(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Music.start(this, mood)
+    }
+
+    override fun onPause() {
+        Music.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        Music.stop()
+        super.onDestroy()
     }
 }

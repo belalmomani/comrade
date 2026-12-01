@@ -48,7 +48,10 @@ object Sounds {
     fun setLevel(context: Context, level: Int) {
         val l = level.coerceIn(LEVEL_OFF, LEVEL_QUIET)
         prefs(context).edit().putInt("sound_level", l).putBoolean("sound_on", l > LEVEL_OFF).apply()
-        if (l == LEVEL_OFF) stopLullaby()
+        if (l == LEVEL_OFF) {
+            stopLullaby()
+            Music.stop()
+        }
     }
 
     fun enabled(context: Context): Boolean = level(context) > LEVEL_OFF
