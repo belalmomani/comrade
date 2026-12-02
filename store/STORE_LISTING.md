@@ -13,6 +13,7 @@
 • أشباح صغار تفقس من البيض وتكبر ثم تنتقل إلى بيتها في القرية.
 • بيوت وغرف تزيّنها بالأثاث والألوان، وخزانة قبعات وأوشحة وأجنحة.
 • ألعاب قصيرة وبسيطة: أرجوحة، زحليقة، منطاد النجوم، وغيرها.
+• قسم تعليمي للأرقام: العدّ، أيهما أكثر، ترتيب الأرقام، وجمع وطرح سهلان، لأعمار من سنة إلى 5 سنوات.
 • وضع لطيف للصغار: لا مرض ولا خسارة، ولا يختفي الشبح.
 • «للأهل»: وقت لعب تحدده أنت، وبوابة بسؤال حسابي، وإعدادات للتحكم.
 
@@ -31,6 +32,7 @@ Cute Ghost is a cheerful companion for little children (ages 5 and under) that l
 • Baby ghosts hatch from eggs, grow up and move to their own house in the village.
 • Decorate houses and rooms with furniture and colours; hats, scarves and wings in the wardrobe.
 • Short, simple games: swing, slide, star balloon and more.
+• A learning section with number games: counting, more or fewer, numbers in order, and easy adding and taking away, for ages 1 to 5.
 • Gentle mode for the smallest: nobody gets sick or lost.
 • For parents: play time you choose, a math-question parent gate and controls.
 

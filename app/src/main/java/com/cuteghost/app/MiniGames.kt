@@ -49,6 +49,41 @@ object MiniGames {
     const val GAME_ANIMALS = 12
     const val GAME_PEEKABOO = 13
 
+    // The learning section: number games for ages 1 to 5 (the hub is only the menu tile that opens them).
+    const val GAME_LEARN_COUNT = 14
+    const val GAME_LEARN_MORE = 15
+    const val GAME_LEARN_PICK = 16
+    const val GAME_LEARN_ORDER = 17
+    const val GAME_LEARN_ADD = 18
+    const val GAME_LEARN_SUB = 19
+    const val GAME_LEARN_HUB = 20
+    val LEARN_GAMES = intArrayOf(
+        GAME_LEARN_COUNT, GAME_LEARN_MORE, GAME_LEARN_PICK, GAME_LEARN_ORDER, GAME_LEARN_ADD, GAME_LEARN_SUB
+    )
+
+    /** Each number game has three stages that grow with the child (kept between visits). */
+    const val LEARN_STAGES = 3
+
+    fun learnStage(context: Context, game: Int): Int = stageOf(context, "learn_stage_$game", LEARN_STAGES)
+    fun setLearnStage(context: Context, game: Int, stage: Int) = setStageOf(context, "learn_stage_$game", stage, LEARN_STAGES)
+
+    fun learnTitle(game: Int): String = when (game) {
+        GAME_LEARN_COUNT -> "نعدّ معًا"
+        GAME_LEARN_MORE -> "أيهما أكثر؟"
+        GAME_LEARN_PICK -> "كم عددها؟"
+        GAME_LEARN_ORDER -> "رتّب الأرقام"
+        GAME_LEARN_ADD -> "جمع سهل"
+        else -> "طرح سهل"
+    }
+
+    fun learnAges(game: Int): String = when (game) {
+        GAME_LEARN_COUNT -> "من سنة إلى 3 سنوات"
+        GAME_LEARN_MORE -> "من 2 إلى 4 سنوات"
+        GAME_LEARN_PICK -> "من 3 إلى 5 سنوات"
+        GAME_LEARN_ORDER, GAME_LEARN_ADD -> "من 4 إلى 5 سنوات"
+        else -> "5 سنوات"
+    }
+
     private const val PREFS = "ghost_goals"
     private const val KEY_DAY = "mg_day"
     private const val KEY_COUNT = "mg_count"
@@ -3212,6 +3247,592 @@ private class PeekabooView(context: Context) : GameView(context) {
     }
 }
 
+// ============================================================ the learning section: numbers from 1 to 5 years
+
+/**
+ * Six number games in one class, each with three stages that grow with the child:
+ * counting with numbers (1-3 years), more or fewer (2-4), how many (3-5), numbers in order (4-5),
+ * easy adding (4-5) and easy taking away (5). A wrong answer only wobbles; after two wrong tries the
+ * right answer glows. Five right answers make a round (two sets for the order game) and give the usual star.
+ */
+private class LearnView(context: Context, private val game: Int) : GameView(context) {
+
+    private val perRound = if (game == MiniGames.GAME_LEARN_ORDER) 2 else 5
+    private var stage = MiniGames.learnStage(context, game)
+    private var done = 0
+    private var celebrate = 0f
+    private var holdT = 0f
+    private var pop = 0f
+    private var bg: Shader? = null
+
+    private var kind = 0
+    private var a = 0
+    private var b = 0
+    private var answer = 0
+    private var fewer = false
+    private var lastA = -1
+    private var wrong = 0
+    private var solved = false
+    private val choices = IntArray(3)
+    private val wob = FloatArray(10)
+
+    private val counted = BooleanArray(10)
+    private val countOrder = IntArray(10)
+    private var countedN = 0
+
+    private var orderN = 3
+    private var orderNext = 1
+    private val placed = BooleanArray(10)
+    private val ox = FloatArray(10)
+    private val oy = FloatArray(10)
+
+    private var px = 0f
+    private var py = 0f
+    private var pr = 0f
+
+    init {
+        newQuestion()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        bg = sky(h)
+    }
+
+    // ---- questions
+
+    private fun pickDifferent(lo: Int, hi: Int, last: Int): Int {
+        if (hi <= lo) return lo
+        var v: Int
+        do {
+            v = lo + Random.nextInt(hi - lo + 1)
+        } while (v == last)
+        return v
+    }
+
+    private fun makeChoices(correct: Int, lo: Int, hi: Int) {
+        val set = LinkedHashSet<Int>()
+        set.add(correct)
+        val near = listOf(correct - 1, correct + 1, correct - 2, correct + 2, correct + 3).filter { it in lo..hi && it != correct }.shuffled()
+        for (v in near) if (set.size < 3) set.add(v)
+        var fill = lo
+        while (set.size < 3) {
+            set.add(fill)
+            fill++
+        }
+        val list = set.toList().shuffled()
+        for (i in 0 until 3) choices[i] = list[i]
+    }
+
+    private fun newQuestion() {
+        solved = false
+        wrong = 0
+        holdT = 0f
+        pop = 0f
+        wob.fill(0f)
+        counted.fill(false)
+        countedN = 0
+        placed.fill(false)
+        orderNext = 1
+        kind = Random.nextInt(4)
+        when (game) {
+            MiniGames.GAME_LEARN_COUNT -> {
+                a = pickDifferent(1, intArrayOf(2, 3, 5)[stage], lastA)
+                lastA = a
+                answer = a
+            }
+            MiniGames.GAME_LEARN_MORE -> {
+                fewer = stage == 2 && Random.nextBoolean()
+                val diff = intArrayOf(3, 2, 1)[stage]
+                val maxN = if (stage == 2) 6 else 5
+                val big = diff + 1 + Random.nextInt(maxN - diff)
+                val small = big - diff
+                if (Random.nextBoolean()) {
+                    a = big
+                    b = small
+                } else {
+                    a = small
+                    b = big
+                }
+                answer = if ((a > b) != fewer) 0 else 1
+            }
+            MiniGames.GAME_LEARN_PICK -> {
+                val maxN = intArrayOf(3, 5, 9)[stage]
+                a = pickDifferent(1, maxN, lastA)
+                lastA = a
+                answer = a
+                makeChoices(answer, 1, maxOf(maxN, 3))
+            }
+            MiniGames.GAME_LEARN_ORDER -> {
+                orderN = intArrayOf(3, 5, 8)[stage]
+                val cells = (0 until 9).shuffled()
+                for (i in 0 until orderN) {
+                    ox[i] = 0.2f + 0.3f * (cells[i] % 3) + (Random.nextFloat() - 0.5f) * 0.05f
+                    oy[i] = 0.29f + 0.14f * (cells[i] / 3) + (Random.nextFloat() - 0.5f) * 0.03f
+                }
+            }
+            MiniGames.GAME_LEARN_ADD -> {
+                val sumMax = intArrayOf(3, 5, 9)[stage]
+                val sum = 2 + Random.nextInt(sumMax - 1)
+                val lo = maxOf(1, sum - 5)
+                val hi = minOf(5, sum - 1)
+                a = lo + Random.nextInt(hi - lo + 1)
+                b = sum - a
+                answer = sum
+                makeChoices(answer, 1, 10)
+            }
+            else -> {
+                val maxA = intArrayOf(3, 5, 9)[stage]
+                a = 2 + Random.nextInt(maxA - 1)
+                b = 1 + Random.nextInt(minOf(a - 1, 5))
+                answer = a - b
+                makeChoices(answer, 1, 9)
+            }
+        }
+    }
+
+    private fun markSolved() {
+        solved = true
+        pop = 0.6f
+        Sounds.play(context, Snd.POP)
+        done++
+        if (done >= perRound) {
+            celebrate = 2.4f
+            MiniGames.setLearnStage(context, game, minOf(stage + 1, MiniGames.LEARN_STAGES - 1))
+            onRound?.invoke()
+        } else {
+            holdT = 1.3f
+        }
+    }
+
+    override fun step(dt: Float) {
+        for (i in wob.indices) if (wob[i] > 0f) wob[i] = max(0f, wob[i] - dt)
+        if (pop > 0f) pop = max(0f, pop - dt)
+        if (celebrate > 0f) {
+            celebrate -= dt
+            if (celebrate <= 0f) {
+                stage = MiniGames.learnStage(context, game)
+                done = 0
+                newQuestion()
+            }
+            return
+        }
+        if (holdT > 0f) {
+            holdT -= dt
+            if (holdT <= 0f) newQuestion()
+        }
+    }
+
+    // ---- layout
+
+    private fun cols(n: Int): Int = when {
+        n <= 3 -> maxOf(n, 1)
+        n == 4 -> 2
+        n <= 6 -> 3
+        n <= 8 -> 4
+        n == 9 -> 3
+        else -> 5
+    }
+
+    /** Where thing [i] of [n] goes inside a box: sets px, py and pr. */
+    private fun place(i: Int, n: Int, l: Float, t: Float, r: Float, bt: Float) {
+        val c = cols(n)
+        val rows = (n + c - 1) / c
+        val row = i / c
+        val inRow = min(c, n - row * c)
+        val col = i % c
+        val cell = (r - l) / c
+        val rowH = (bt - t) / rows
+        px = (l + r) / 2f + (col - (inRow - 1) / 2f) * cell
+        py = t + (row + 0.5f) * rowH
+        pr = min(min(cell, rowH) * 0.36f, 34f * d)
+    }
+
+    private fun cardL() = width * 0.1f
+    private fun cardR() = width * 0.9f
+    private fun cardT() = height * 0.17f
+    private fun cardB() = height * 0.5f
+    private fun chX(i: Int) = width * (0.2f + 0.3f * i)
+    private fun chY() = height * 0.66f
+    private fun chR() = min(width * 0.12f, 46f * d)
+    private fun numR() = min(width * 0.11f, 38f * d)
+
+    // ---- touch
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_DOWN || celebrate > 0f || holdT > 0f || solved) return true
+        val x = e.x
+        val y = e.y
+        when (game) {
+            MiniGames.GAME_LEARN_COUNT -> {
+                for (i in 0 until a) {
+                    place(i, a, cardL(), cardT(), cardR(), cardB())
+                    val dx = px - x
+                    val dy = py - y
+                    if (!counted[i] && sqrt(dx * dx + dy * dy) < pr * 1.5f) {
+                        counted[i] = true
+                        countedN++
+                        countOrder[i] = countedN
+                        wob[i] = 0.4f
+                        Sounds.playInstrument(context, Sounds.INSTR_PIANO, (countedN - 1).coerceIn(0, 6))
+                        if (countedN == a) markSolved()
+                        break
+                    }
+                }
+            }
+            MiniGames.GAME_LEARN_MORE -> {
+                if (y > height * 0.16f && y < height * 0.56f) {
+                    val side = if (x < width / 2f) 0 else 1
+                    if (side == answer) {
+                        markSolved()
+                    } else {
+                        wob[side] = 0.5f
+                        wrong++
+                    }
+                }
+            }
+            MiniGames.GAME_LEARN_ORDER -> {
+                for (i in 0 until orderN) {
+                    if (placed[i]) continue
+                    val dx = ox[i] * width - x
+                    val dy = oy[i] * height - y
+                    if (sqrt(dx * dx + dy * dy) < numR() * 1.3f) {
+                        if (i + 1 == orderNext) {
+                            placed[i] = true
+                            orderNext++
+                            Sounds.playInstrument(context, Sounds.INSTR_PIANO, i.coerceIn(0, 6))
+                            if (orderNext > orderN) markSolved()
+                        } else {
+                            wob[i] = 0.5f
+                            wrong++
+                        }
+                        break
+                    }
+                }
+            }
+            else -> {
+                for (i in 0 until 3) {
+                    val dx = chX(i) - x
+                    val dy = chY() - y
+                    if (sqrt(dx * dx + dy * dy) < chR() * 1.25f) {
+                        if (choices[i] == answer) {
+                            markSolved()
+                        } else {
+                            wob[i] = 0.5f
+                            wrong++
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    // ---- drawing
+
+    private fun drawNum(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = size
+        paint.isFakeBoldText = true
+        c.drawText(text, x, y + size * 0.35f, paint)
+        paint.isFakeBoldText = false
+        paint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun drawBox(c: Canvas, l: Float, t: Float, r: Float, bt: Float, glow: Boolean) {
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(40, 0, 0, 0)
+        helperRect.set(l + 4f * d, t + 6f * d, r + 4f * d, bt + 8f * d)
+        c.drawRoundRect(helperRect, 22f * d, 22f * d, paint)
+        paint.color = Color.parseColor("#FFFDF7")
+        helperRect.set(l, t, r, bt)
+        c.drawRoundRect(helperRect, 22f * d, 22f * d, paint)
+        if (glow) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 5f * d
+            paint.color = Color.parseColor("#FFC93C")
+            c.drawRoundRect(helperRect, 22f * d, 22f * d, paint)
+            paint.style = Paint.Style.FILL
+        }
+    }
+
+    private fun drawItems(c: Canvas, n: Int, l: Float, t: Float, r: Float, bt: Float, crossed: Int) {
+        for (i in 0 until n) {
+            place(i, n, l, t, r, bt)
+            val x = px
+            val y = py + sin(clock * 2.4f + i) * 2f * d
+            val rad = pr
+            val gone = i >= n - crossed
+            if (gone && solved) continue
+            drawBookItem(c, paint, kind, x, y, rad)
+            if (gone) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 5f * d
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.color = Color.parseColor("#E5484D")
+                c.drawLine(x - rad * 1.1f, y - rad * 1.1f, x + rad * 1.1f, y + rad * 1.1f, paint)
+                c.drawLine(x + rad * 1.1f, y - rad * 1.1f, x - rad * 1.1f, y + rad * 1.1f, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+    }
+
+    private fun prompt(c: Canvas, text: String, size: Float) {
+        drawNum(c, text, width / 2f, height * 0.095f, size, Color.parseColor("#2B2540"))
+    }
+
+    private fun drawEquation(c: Canvas, op: String) {
+        val cell = min(width * 0.15f, 54f * d)
+        val y = height * 0.095f
+        val x0 = width / 2f - 2f * cell
+        val dark = Color.parseColor("#2B2540")
+        drawNum(c, a.toString(), x0, y, 40f * d, dark)
+        drawNum(c, op, x0 + cell, y, 40f * d, PALETTE[2])
+        drawNum(c, b.toString(), x0 + 2f * cell, y, 40f * d, dark)
+        drawNum(c, "=", x0 + 3f * cell, y, 40f * d, PALETTE[2])
+        if (solved) {
+            drawNum(c, answer.toString(), x0 + 4f * cell, y, 40f * d * (1f + 0.25f * pop), Color.parseColor("#E5A91E"))
+        } else {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.parseColor("#E6E0FA")
+            helperRect.set(x0 + 4f * cell - cell * 0.38f, y - cell * 0.45f, x0 + 4f * cell + cell * 0.38f, y + cell * 0.45f)
+            c.drawRoundRect(helperRect, 12f * d, 12f * d, paint)
+            drawNum(c, "?", x0 + 4f * cell, y, 34f * d, Color.parseColor("#7C5CFF"))
+        }
+    }
+
+    private fun drawChoices(c: Canvas) {
+        for (i in 0 until 3) {
+            val off = if (wob[i] > 0f) sin(clock * 45f) * 7f * d * (wob[i] / 0.5f) else 0f
+            val x = chX(i) + off
+            val correct = choices[i] == answer
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(40, 0, 0, 0)
+            c.drawCircle(x + 2f * d, chY() + 4f * d, chR(), paint)
+            paint.color = if (solved && correct) Color.parseColor("#FFC93C") else PALETTE[i]
+            c.drawCircle(x, chY(), chR() * (if (solved && correct) 1.12f else 1f), paint)
+            drawNum(c, choices[i].toString(), x, chY(), chR() * 1.1f, Color.WHITE)
+            if (wrong >= 2 && correct && !solved) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4f * d
+                paint.color = Color.parseColor("#FFC93C")
+                c.drawCircle(x, chY(), chR() * (1.2f + 0.08f * sin(clock * 6f)), paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paintBackground(canvas, bg)
+
+        // a dot for every right answer of the round
+        val gap = 24f * d
+        val x0 = w / 2f - (perRound - 1) * gap / 2f
+        for (i in 0 until perRound) {
+            paint.style = Paint.Style.FILL
+            paint.color = if (i < done) Color.parseColor("#FFC93C") else Color.argb(110, 154, 143, 192)
+            canvas.drawCircle(x0 + i * gap, 28f * d, 7f * d, paint)
+        }
+
+        when (game) {
+            MiniGames.GAME_LEARN_COUNT -> {
+                val shown = if (solved) a.toString() else if (countedN > 0) countedN.toString() else ""
+                if (shown.isNotEmpty()) {
+                    drawNum(
+                        canvas, shown, w / 2f, h * 0.105f, 64f * d * (1f + 0.15f * pop),
+                        if (solved) Color.parseColor("#E5A91E") else Color.parseColor("#7C5CFF")
+                    )
+                }
+                drawBox(canvas, cardL(), cardT(), cardR(), cardB(), solved)
+                for (i in 0 until a) {
+                    place(i, a, cardL(), cardT(), cardR(), cardB())
+                    val bob = if (counted[i]) 0f else sin(clock * 2.4f + i) * 3f * d
+                    val big = if (counted[i]) 1.15f else 1f
+                    drawBookItem(canvas, paint, kind, px, py + bob, pr * big)
+                    if (counted[i]) {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = 4f * d
+                        paint.color = Color.parseColor("#FFC93C")
+                        canvas.drawCircle(px, py, pr * 1.4f, paint)
+                        drawNum(canvas, countOrder[i].toString(), px, py - pr * 1.75f, 22f * d, Color.parseColor("#7C5CFF"))
+                    }
+                }
+            }
+            MiniGames.GAME_LEARN_MORE -> {
+                prompt(canvas, if (fewer) "أيهما أقل؟" else "أيهما أكثر؟", 26f * d)
+                for (side in 0 until 2) {
+                    val l = if (side == 0) w * 0.06f else w * 0.52f
+                    val r = if (side == 0) w * 0.48f else w * 0.94f
+                    val off = if (wob[side] > 0f) sin(clock * 45f) * 7f * d * (wob[side] / 0.5f) else 0f
+                    val hint = wrong >= 2 && side == answer && !solved
+                    drawBox(canvas, l + off, h * 0.17f, r + off, h * 0.56f, (solved && side == answer) || hint)
+                    drawItems(canvas, if (side == 0) a else b, l + off, h * 0.17f, r + off, h * 0.56f, 0)
+                }
+            }
+            MiniGames.GAME_LEARN_PICK -> {
+                prompt(canvas, "كم عددها؟", 26f * d)
+                drawBox(canvas, cardL(), cardT(), cardR(), cardB(), solved)
+                drawItems(canvas, a, cardL(), cardT(), cardR(), cardB(), 0)
+                drawChoices(canvas)
+            }
+            MiniGames.GAME_LEARN_ORDER -> {
+                prompt(canvas, "اضغط الأرقام بالترتيب", 22f * d)
+                val slot = min(w * 0.9f / orderN, 44f * d)
+                val sx = w / 2f - (orderN - 1) * slot / 2f
+                for (i in 0 until orderN) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = if (placed[i]) Color.parseColor("#FFC93C") else Color.parseColor("#E6E0FA")
+                    canvas.drawCircle(sx + i * slot, h * 0.17f, slot * 0.42f, paint)
+                    if (placed[i]) drawNum(canvas, (i + 1).toString(), sx + i * slot, h * 0.17f, slot * 0.5f, Color.WHITE)
+                }
+                for (i in 0 until orderN) {
+                    if (placed[i]) continue
+                    val off = if (wob[i] > 0f) sin(clock * 45f) * 7f * d * (wob[i] / 0.5f) else 0f
+                    val x = ox[i] * w + off
+                    val y = oy[i] * h + sin(clock * 2f + i) * 3f * d
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(40, 0, 0, 0)
+                    canvas.drawCircle(x + 2f * d, y + 4f * d, numR(), paint)
+                    paint.color = PALETTE[i % PALETTE.size]
+                    canvas.drawCircle(x, y, numR(), paint)
+                    drawNum(canvas, (i + 1).toString(), x, y, numR() * 1.1f, Color.WHITE)
+                    if (wrong >= 2 && i + 1 == orderNext) {
+                        paint.style = Paint.Style.STROKE
+                        paint.strokeWidth = 4f * d
+                        paint.color = Color.parseColor("#FFC93C")
+                        canvas.drawCircle(x, y, numR() * (1.2f + 0.08f * sin(clock * 6f)), paint)
+                        paint.style = Paint.Style.FILL
+                    }
+                }
+            }
+            MiniGames.GAME_LEARN_ADD -> {
+                drawEquation(canvas, "+")
+                val t = h * 0.17f
+                val bt = h * 0.46f
+                drawBox(canvas, w * 0.05f, t, w * 0.45f, bt, false)
+                drawBox(canvas, w * 0.55f, t, w * 0.95f, bt, false)
+                drawItems(canvas, a, w * 0.05f, t, w * 0.45f, bt, 0)
+                drawItems(canvas, b, w * 0.55f, t, w * 0.95f, bt, 0)
+                drawNum(canvas, "+", w / 2f, (t + bt) / 2f, 36f * d, PALETTE[2])
+                drawChoices(canvas)
+            }
+            else -> {
+                drawEquation(canvas, "−")
+                drawBox(canvas, cardL(), cardT(), cardR(), h * 0.46f, false)
+                drawItems(canvas, a, cardL(), cardT(), cardR(), h * 0.46f, b)
+                drawChoices(canvas)
+            }
+        }
+
+        val gy = h - 92f * d
+        val happy = celebrate > 0f || solved
+        drawCuteGhost(canvas, paint, w / 2f, gy, 30f * d, clock, if (happy) 1f else 0f)
+        if (celebrate > 0f) drawCelebration(canvas, paint, w / 2f, gy, clock, d)
+    }
+}
+
+/** The learning section: the number games, grouped by age from one year to five. */
+class LearnActivity : Activity() {
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = FrameLayout(this)
+        root.background = gameBackground()
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.CENTER_HORIZONTAL
+        column.setPadding(dp(16), dp(84), dp(16), dp(28))
+
+        val title = android.widget.TextView(this)
+        title.text = "القسم التعليمي"
+        title.textSize = 26f
+        title.setTypeface(null, android.graphics.Typeface.BOLD)
+        title.setTextColor(Color.parseColor("#2B2540"))
+        title.gravity = Gravity.CENTER
+        column.addView(title)
+
+        val sub = android.widget.TextView(this)
+        sub.text = "ألعاب أرقام وحساب بسيطة تناسب الأعمار من سنة إلى 5 سنوات"
+        sub.textSize = 15f
+        sub.setTextColor(Color.parseColor("#5C5675"))
+        sub.gravity = Gravity.CENTER
+        sub.setPadding(dp(12), dp(6), dp(12), dp(10))
+        column.addView(sub)
+
+        val side = min((resources.displayMetrics.widthPixels - dp(64)) / 2, dp(150))
+        val games = MiniGames.LEARN_GAMES
+        for (r in 0 until (games.size + 1) / 2) {
+            val line = LinearLayout(this)
+            line.orientation = LinearLayout.HORIZONTAL
+            line.gravity = Gravity.CENTER
+            for (c in 0 until 2) {
+                val index = r * 2 + c
+                if (index >= games.size) continue
+                val game = games[index]
+                val cell = LinearLayout(this)
+                cell.orientation = LinearLayout.VERTICAL
+                cell.gravity = Gravity.CENTER_HORIZONTAL
+                val openGame = View.OnClickListener {
+                    startActivity(Intent(this, MiniGameActivity::class.java).putExtra(MiniGameActivity.EXTRA_GAME, game))
+                }
+                val tile = GameTileView(this, game)
+                tile.setOnClickListener(openGame)
+                cell.addView(tile, LinearLayout.LayoutParams(side, side))
+                val name = android.widget.TextView(this)
+                name.text = MiniGames.learnTitle(game)
+                name.textSize = 16f
+                name.setTypeface(null, android.graphics.Typeface.BOLD)
+                name.setTextColor(Color.parseColor("#2B2540"))
+                name.gravity = Gravity.CENTER
+                name.setPadding(0, dp(6), 0, 0)
+                cell.addView(name)
+                val age = android.widget.TextView(this)
+                age.text = MiniGames.learnAges(game)
+                age.textSize = 13f
+                age.setTypeface(null, android.graphics.Typeface.BOLD)
+                age.setTextColor(Color.WHITE)
+                age.gravity = Gravity.CENTER
+                age.setPadding(dp(10), dp(3), dp(10), dp(3))
+                val pill = GradientDrawable()
+                pill.setColor(Color.parseColor("#7C5CFF"))
+                pill.cornerRadius = dp(12).toFloat()
+                age.background = pill
+                val alp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                alp.topMargin = dp(4)
+                cell.addView(age, alp)
+                cell.setOnClickListener(openGame)
+                val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                clp.setMargins(dp(8), dp(8), dp(8), dp(10))
+                line.addView(cell, clp)
+            }
+            column.addView(
+                line,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+        }
+
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(column, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        val back = IconButtonView(this, IconButtonView.BACK, Color.parseColor("#9A8FC0"))
+        back.setOnClickListener { finish() }
+        val blp = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.TOP or Gravity.START)
+        blp.setMargins(dp(12), dp(36), dp(12), dp(12))
+        root.addView(back, blp)
+        setContentView(root)
+        Edge.apply(this)
+    }
+}
+
 private class GameTileView(context: Context, private val game: Int) : View(context) {
 
     private val d = resources.displayMetrics.density
@@ -3242,6 +3863,17 @@ private class GameTileView(context: Context, private val game: Int) : View(conte
         running = false
         removeCallbacks(ticker)
         super.onDetachedFromWindow()
+    }
+
+    private fun tileText(c: Canvas, text: String, x: Float, y: Float, size: Float, color: Int) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = size
+        paint.isFakeBoldText = true
+        c.drawText(text, x, y + size * 0.35f, paint)
+        paint.isFakeBoldText = false
+        paint.textAlign = Paint.Align.LEFT
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -3350,6 +3982,58 @@ private class GameTileView(context: Context, private val game: Int) : View(conte
                 drawBookItem(canvas, paint, 1, cx, cy - bob, 0.1f * s)
                 drawBookItem(canvas, paint, 0, cx + 0.27f * s, cy + bob, 0.1f * s)
             }
+            MiniGames.GAME_LEARN_HUB -> {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.parseColor("#2E7D5B")
+                helperRect.set(cx - 0.4f * s, cy - 0.3f * s + bob, cx + 0.4f * s, cy + 0.26f * s + bob)
+                canvas.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4f * d
+                paint.color = Color.parseColor("#B07A47")
+                canvas.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
+                tileText(canvas, "1 2 3", cx, cy - 0.08f * s + bob, 0.22f * s, Color.WHITE)
+                tileText(canvas, "+ = ?", cx, cy + 0.13f * s + bob, 0.15f * s, Color.parseColor("#FFE27A"))
+            }
+            MiniGames.GAME_LEARN_COUNT -> {
+                for (i in 0 until 3) {
+                    val x = cx + (i - 1) * 0.28f * s
+                    drawBookItem(canvas, paint, 0, x, cy - 0.08f * s + bob * (i + 1), 0.085f * s)
+                    tileText(canvas, (i + 1).toString(), x, cy + 0.18f * s, 0.16f * s, PALETTE[i])
+                }
+            }
+            MiniGames.GAME_LEARN_MORE -> {
+                drawBookItem(canvas, paint, 1, cx - 0.28f * s, cy + bob, 0.1f * s)
+                tileText(canvas, ">", cx, cy - bob, 0.2f * s, Color.parseColor("#E5A91E"))
+                drawBookItem(canvas, paint, 1, cx + 0.2f * s, cy - 0.1f * s + bob, 0.075f * s)
+                drawBookItem(canvas, paint, 1, cx + 0.34f * s, cy - 0.1f * s - bob, 0.075f * s)
+                drawBookItem(canvas, paint, 1, cx + 0.27f * s, cy + 0.08f * s + bob, 0.075f * s)
+            }
+            MiniGames.GAME_LEARN_PICK -> {
+                drawBookItem(canvas, paint, 2, cx - 0.3f * s, cy - 0.04f * s + bob, 0.085f * s)
+                drawBookItem(canvas, paint, 2, cx - 0.12f * s, cy - 0.04f * s - bob, 0.085f * s)
+                drawBookItem(canvas, paint, 2, cx - 0.21f * s, cy + 0.15f * s + bob, 0.085f * s)
+                paint.style = Paint.Style.FILL
+                paint.color = PALETTE[0]
+                canvas.drawCircle(cx + 0.24f * s, cy + bob, 0.17f * s, paint)
+                tileText(canvas, "?", cx + 0.24f * s, cy + bob, 0.24f * s, Color.WHITE)
+            }
+            MiniGames.GAME_LEARN_ORDER -> {
+                for (i in 0 until 3) {
+                    val x = cx + (i - 1) * 0.3f * s
+                    paint.style = Paint.Style.FILL
+                    paint.color = PALETTE[i]
+                    canvas.drawCircle(x, cy + bob * (i - 1), 0.12f * s, paint)
+                    tileText(canvas, (i + 1).toString(), x, cy + bob * (i - 1), 0.17f * s, Color.WHITE)
+                }
+            }
+            MiniGames.GAME_LEARN_ADD -> {
+                tileText(canvas, "2 + 1", cx, cy - 0.05f * s + bob, 0.27f * s, PALETTE[1])
+                tileText(canvas, "= 3", cx, cy + 0.2f * s - bob, 0.2f * s, PALETTE[3])
+            }
+            MiniGames.GAME_LEARN_SUB -> {
+                tileText(canvas, "3 − 1", cx, cy - 0.05f * s + bob, 0.27f * s, PALETTE[0])
+                tileText(canvas, "= 2", cx, cy + 0.2f * s - bob, 0.2f * s, PALETTE[2])
+            }
             else -> {
                 for (i in 0 until 3) {
                     val x = cx + (i - 1) * 0.3f * s
@@ -3386,7 +4070,7 @@ class MiniGamesActivity : Activity() {
         root.background = gameBackground()
 
         val games = intArrayOf(
-            MiniGames.GAME_PEEKABOO, MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES,
+            MiniGames.GAME_LEARN_HUB, MiniGames.GAME_PEEKABOO, MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES,
             MiniGames.GAME_SHAPES, MiniGames.GAME_WHICH,
             MiniGames.GAME_COLORS, MiniGames.GAME_TWINS,
             MiniGames.GAME_BUTTERFLY, MiniGames.GAME_BALL,
@@ -3410,7 +4094,11 @@ class MiniGamesActivity : Activity() {
                 val game = games[index]
                 val tile = GameTileView(this, game)
                 tile.setOnClickListener {
-                    startActivity(Intent(this, MiniGameActivity::class.java).putExtra(MiniGameActivity.EXTRA_GAME, game))
+                    if (game == MiniGames.GAME_LEARN_HUB) {
+                        startActivity(Intent(this, LearnActivity::class.java))
+                    } else {
+                        startActivity(Intent(this, MiniGameActivity::class.java).putExtra(MiniGameActivity.EXTRA_GAME, game))
+                    }
                 }
                 val lp = LinearLayout.LayoutParams(side, side)
                 lp.setMargins(dp(5), dp(6), dp(5), dp(6))
@@ -3470,15 +4158,19 @@ class MiniGameActivity : Activity() {
             MiniGames.GAME_BAND -> BandView(this)
             MiniGames.GAME_ANIMALS -> AnimalSoundView(this)
             MiniGames.GAME_PEEKABOO -> PeekabooView(this)
+            MiniGames.GAME_LEARN_COUNT, MiniGames.GAME_LEARN_MORE, MiniGames.GAME_LEARN_PICK,
+            MiniGames.GAME_LEARN_ORDER, MiniGames.GAME_LEARN_ADD, MiniGames.GAME_LEARN_SUB -> LearnView(this, game)
             else -> BubblesView(this)
         }
         // The instruments and animal-sounds games make their own sounds, so they get no background music.
         mood = when (game) {
-            MiniGames.GAME_BAND, MiniGames.GAME_ANIMALS -> Music.NONE
+            MiniGames.GAME_BAND, MiniGames.GAME_ANIMALS,
+            MiniGames.GAME_LEARN_COUNT, MiniGames.GAME_LEARN_ORDER -> Music.NONE // these play their own notes
             MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES, MiniGames.GAME_BALL,
             MiniGames.GAME_BUTTERFLY -> Music.SUNNY
             MiniGames.GAME_SHAPES, MiniGames.GAME_COLORS, MiniGames.GAME_WHICH,
-            MiniGames.GAME_COUNTING, MiniGames.GAME_CLASS -> Music.CALM
+            MiniGames.GAME_COUNTING, MiniGames.GAME_CLASS, MiniGames.GAME_LEARN_MORE, MiniGames.GAME_LEARN_PICK,
+            MiniGames.GAME_LEARN_ADD, MiniGames.GAME_LEARN_SUB -> Music.CALM
             else -> Music.PLAYFUL
         }
         view.onRound = {

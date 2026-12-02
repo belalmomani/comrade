@@ -90,6 +90,12 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
+        <!-- The learning section: number games for ages 1 to 5 -->
+        <activity
+            android:name=".LearnActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
         <!-- Admin panel sign-in (developer tools; separate from the parents' panel) -->
         <activity
             android:name=".AdminLoginActivity"
