@@ -57,15 +57,40 @@ object MiniGames {
     const val GAME_LEARN_ADD = 18
     const val GAME_LEARN_SUB = 19
     const val GAME_LEARN_HUB = 20
+    const val GAME_BALLPIT = 21
+    const val GAME_CARS = 22
     val LEARN_GAMES = intArrayOf(
         GAME_LEARN_COUNT, GAME_LEARN_MORE, GAME_LEARN_PICK, GAME_LEARN_ORDER, GAME_LEARN_ADD, GAME_LEARN_SUB
     )
 
-    /** Each number game has three stages that grow with the child (kept between visits). */
-    const val LEARN_STAGES = 3
+    /** How many stages each number game has. Counting is the longest: 1-2, 1-3 ... 1-10, then shuffled, then shuffled more. */
+    fun learnStageCount(game: Int): Int = when (game) {
+        GAME_LEARN_COUNT -> 12
+        GAME_LEARN_MORE -> 4
+        GAME_LEARN_PICK -> 5
+        GAME_LEARN_ORDER -> 6
+        else -> 5
+    }
 
-    fun learnStage(context: Context, game: Int): Int = stageOf(context, "learn_stage_$game", LEARN_STAGES)
-    fun setLearnStage(context: Context, game: Int, stage: Int) = setStageOf(context, "learn_stage_$game", stage, LEARN_STAGES)
+    private const val ROUNDS_PER_STAGE = 2
+
+    fun learnStage(context: Context, game: Int): Int = stageOf(context, "learn_stage_$game", learnStageCount(game))
+
+    /**
+     * A round of a number game is finished. A child moves up only after two finished rounds of a stage,
+     * and at most one stage a day, so the stages last and the game does not get boring.
+     */
+    fun learnRoundDone(context: Context, game: Int) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stage = learnStage(context, game)
+        val rounds = sp.getInt("learn_rounds_$game", 0) + 1
+        val today = (System.currentTimeMillis() / 86_400_000L).toInt()
+        if (rounds >= ROUNDS_PER_STAGE && sp.getInt("learn_up_day_$game", -1) != today && stage < learnStageCount(game) - 1) {
+            sp.edit().putInt("learn_stage_$game", stage + 1).putInt("learn_rounds_$game", 0).putInt("learn_up_day_$game", today).apply()
+        } else {
+            sp.edit().putInt("learn_rounds_$game", minOf(rounds, ROUNDS_PER_STAGE)).apply()
+        }
+    }
 
     fun learnTitle(game: Int): String = when (game) {
         GAME_LEARN_COUNT -> "نعدّ معًا"
@@ -3257,7 +3282,10 @@ private class PeekabooView(context: Context) : GameView(context) {
  */
 private class LearnView(context: Context, private val game: Int) : GameView(context) {
 
-    private val perRound = if (game == MiniGames.GAME_LEARN_ORDER) 2 else 5
+    private var perRound = 5
+    private var seq = IntArray(0)
+    private val jx = FloatArray(10)
+    private val jy = FloatArray(10)
     private var stage = MiniGames.learnStage(context, game)
     private var done = 0
     private var celebrate = 0f
@@ -3291,6 +3319,8 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
     private var pr = 0f
 
     init {
+        NumberVoice.warmUp(context)
+        startRound()
         newQuestion()
     }
 
@@ -3300,6 +3330,35 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
     }
 
     // ---- questions
+
+    /** What one round asks. Counting grows 1-2, 1-3 ... 1-10, then the numbers get shuffled, then shuffled more. */
+    private fun startRound() {
+        done = 0
+        when (game) {
+            MiniGames.GAME_LEARN_COUNT -> {
+                seq = when {
+                    stage <= 8 -> IntArray(stage + 2) { it + 1 }
+                    stage == 9 -> (1..10).shuffled().toIntArray()
+                    else -> {
+                        val lo = if (stage == 10) 1 else 4
+                        val list = ArrayList<Int>()
+                        var prev = -1
+                        while (list.size < 10) {
+                            val v = lo + Random.nextInt(11 - lo)
+                            if (v != prev) {
+                                list.add(v)
+                                prev = v
+                            }
+                        }
+                        list.toIntArray()
+                    }
+                }
+                perRound = seq.size
+            }
+            MiniGames.GAME_LEARN_ORDER -> perRound = 2
+            else -> perRound = 5
+        }
+    }
 
     private fun pickDifferent(lo: Int, hi: Int, last: Int): Int {
         if (hi <= lo) return lo
@@ -3337,14 +3396,17 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
         kind = Random.nextInt(4)
         when (game) {
             MiniGames.GAME_LEARN_COUNT -> {
-                a = pickDifferent(1, intArrayOf(2, 3, 5)[stage], lastA)
-                lastA = a
+                a = seq[done.coerceIn(0, seq.size - 1)]
                 answer = a
+                for (i in 0 until 10) {
+                    jx[i] = if (stage >= 10) Random.nextFloat() - 0.5f else 0f
+                    jy[i] = if (stage >= 10) Random.nextFloat() - 0.5f else 0f
+                }
             }
             MiniGames.GAME_LEARN_MORE -> {
-                fewer = stage == 2 && Random.nextBoolean()
-                val diff = intArrayOf(3, 2, 1)[stage]
-                val maxN = if (stage == 2) 6 else 5
+                fewer = stage >= 2 && Random.nextBoolean()
+                val diff = intArrayOf(3, 2, 1, 1)[stage]
+                val maxN = intArrayOf(5, 5, 6, 8)[stage]
                 val big = diff + 1 + Random.nextInt(maxN - diff)
                 val small = big - diff
                 if (Random.nextBoolean()) {
@@ -3357,22 +3419,22 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
                 answer = if ((a > b) != fewer) 0 else 1
             }
             MiniGames.GAME_LEARN_PICK -> {
-                val maxN = intArrayOf(3, 5, 9)[stage]
+                val maxN = intArrayOf(3, 5, 7, 9, 10)[stage]
                 a = pickDifferent(1, maxN, lastA)
                 lastA = a
                 answer = a
                 makeChoices(answer, 1, maxOf(maxN, 3))
             }
             MiniGames.GAME_LEARN_ORDER -> {
-                orderN = intArrayOf(3, 5, 8)[stage]
-                val cells = (0 until 9).shuffled()
+                orderN = intArrayOf(3, 4, 5, 6, 8, 10)[stage]
+                val cells = (0 until 12).shuffled()
                 for (i in 0 until orderN) {
                     ox[i] = 0.2f + 0.3f * (cells[i] % 3) + (Random.nextFloat() - 0.5f) * 0.05f
-                    oy[i] = 0.29f + 0.14f * (cells[i] / 3) + (Random.nextFloat() - 0.5f) * 0.03f
+                    oy[i] = 0.27f + 0.1f * (cells[i] / 3) + (Random.nextFloat() - 0.5f) * 0.015f
                 }
             }
             MiniGames.GAME_LEARN_ADD -> {
-                val sumMax = intArrayOf(3, 5, 9)[stage]
+                val sumMax = intArrayOf(3, 4, 5, 7, 10)[stage]
                 val sum = 2 + Random.nextInt(sumMax - 1)
                 val lo = maxOf(1, sum - 5)
                 val hi = minOf(5, sum - 1)
@@ -3382,7 +3444,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
                 makeChoices(answer, 1, 10)
             }
             else -> {
-                val maxA = intArrayOf(3, 5, 9)[stage]
+                val maxA = intArrayOf(3, 4, 5, 7, 10)[stage]
                 a = 2 + Random.nextInt(maxA - 1)
                 b = 1 + Random.nextInt(minOf(a - 1, 5))
                 answer = a - b
@@ -3398,7 +3460,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
         done++
         if (done >= perRound) {
             celebrate = 2.4f
-            MiniGames.setLearnStage(context, game, minOf(stage + 1, MiniGames.LEARN_STAGES - 1))
+            MiniGames.learnRoundDone(context, game)
             onRound?.invoke()
         } else {
             holdT = 1.3f
@@ -3412,7 +3474,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
             celebrate -= dt
             if (celebrate <= 0f) {
                 stage = MiniGames.learnStage(context, game)
-                done = 0
+                startRound()
                 newQuestion()
             }
             return
@@ -3446,6 +3508,14 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
         px = (l + r) / 2f + (col - (inRow - 1) / 2f) * cell
         py = t + (row + 0.5f) * rowH
         pr = min(min(cell, rowH) * 0.36f, 34f * d)
+        if (game == MiniGames.GAME_LEARN_COUNT && i < 10) {
+            px += jx[i] * cell * 0.5f
+            py += jy[i] * rowH * 0.4f
+            if (stage == 11) {
+                px += sin(clock * 0.9f + i * 1.7f) * 10f * d
+                py += cos(clock * 0.7f + i * 1.3f) * 8f * d
+            }
+        }
     }
 
     private fun cardL() = width * 0.1f
@@ -3455,7 +3525,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
     private fun chX(i: Int) = width * (0.2f + 0.3f * i)
     private fun chY() = height * 0.66f
     private fun chR() = min(width * 0.12f, 46f * d)
-    private fun numR() = min(width * 0.11f, 38f * d)
+    private fun numR() = min(width * 0.1f, 34f * d)
 
     // ---- touch
 
@@ -3474,7 +3544,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
                         countedN++
                         countOrder[i] = countedN
                         wob[i] = 0.4f
-                        Sounds.playInstrument(context, Sounds.INSTR_PIANO, (countedN - 1).coerceIn(0, 6))
+                        NumberVoice.say(context, countedN)
                         if (countedN == a) markSolved()
                         break
                     }
@@ -3497,10 +3567,10 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
                     val dx = ox[i] * width - x
                     val dy = oy[i] * height - y
                     if (sqrt(dx * dx + dy * dy) < numR() * 1.3f) {
+                        NumberVoice.say(context, i + 1)
                         if (i + 1 == orderNext) {
                             placed[i] = true
                             orderNext++
-                            Sounds.playInstrument(context, Sounds.INSTR_PIANO, i.coerceIn(0, 6))
                             if (orderNext > orderN) markSolved()
                         } else {
                             wob[i] = 0.5f
@@ -3515,6 +3585,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
                     val dx = chX(i) - x
                     val dy = chY() - y
                     if (sqrt(dx * dx + dy * dy) < chR() * 1.25f) {
+                        NumberVoice.say(context, choices[i])
                         if (choices[i] == answer) {
                             markSolved()
                         } else {
@@ -3736,8 +3807,454 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
     }
 }
 
+// ============================================================ ball pit and little cars (ages 1 to 5)
+
+/**
+ * A ball pit: colourful balls bounce around. Touch a ball and it jumps with a happy piano note; slide a finger
+ * through them and they fly away. Ten touches give the usual star, and a new ball joins in.
+ */
+private class BallPitView(context: Context) : GameView(context) {
+
+    private class Ball(var x: Float, var y: Float, var vx: Float, var vy: Float, val r: Float, val ci: Int) {
+        var squash = 0f
+        var cool = 0f
+    }
+
+    private val balls = ArrayList<Ball>()
+    private var hits = 0
+    private val goal = 10
+    private var celebrate = 0f
+    private var bg: Shader? = null
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastT = 0L
+
+    private fun floorY() = height - 64f * d
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        bg = sky(h)
+        if (balls.isEmpty()) for (i in 0 until 6) addBall(w * (0.15f + 0.14f * i), h * 0.2f)
+    }
+
+    private fun addBall(x: Float, y: Float) {
+        val r = (22f + Random.nextInt(14)) * d
+        balls.add(Ball(x, y, (Random.nextFloat() - 0.5f) * 200f * d, 0f, r, balls.size % PALETTE.size))
+    }
+
+    private fun collide(a: Ball, b: Ball) {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val dist = sqrt(dx * dx + dy * dy)
+        val minD = a.r + b.r
+        if (dist <= 0.001f || dist >= minD) return
+        val nx = dx / dist
+        val ny = dy / dist
+        val push = (minD - dist) / 2f
+        a.x -= nx * push
+        a.y -= ny * push
+        b.x += nx * push
+        b.y += ny * push
+        val rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny
+        if (rel < 0f) {
+            val imp = rel * 0.9f
+            a.vx += imp * nx
+            a.vy += imp * ny
+            b.vx -= imp * nx
+            b.vy -= imp * ny
+        }
+    }
+
+    override fun step(dt: Float) {
+        val t = min(dt, 0.033f)
+        val g = 900f * d
+        val w = width.toFloat()
+        for (b in balls) {
+            if (b.squash > 0f) b.squash = max(0f, b.squash - t * 3f)
+            if (b.cool > 0f) b.cool -= t
+            b.vy += g * t
+            b.vx *= 1f - 0.25f * t
+            b.x += b.vx * t
+            b.y += b.vy * t
+            if (b.x - b.r < 0f) {
+                b.x = b.r
+                b.vx = abs(b.vx) * 0.85f
+            }
+            if (b.x + b.r > w) {
+                b.x = w - b.r
+                b.vx = -abs(b.vx) * 0.85f
+            }
+            if (b.y - b.r < 0f) {
+                b.y = b.r
+                b.vy = abs(b.vy) * 0.8f
+            }
+            if (b.y + b.r > floorY()) {
+                b.y = floorY() - b.r
+                if (b.vy > 160f * d) b.squash = 0.35f
+                b.vy = -b.vy * 0.78f
+                if (abs(b.vy) < 60f * d) b.vy = 0f
+                b.vx *= 0.97f
+            }
+        }
+        for (i in 0 until balls.size) for (j in i + 1 until balls.size) collide(balls[i], balls[j])
+        if (celebrate > 0f) {
+            celebrate -= t
+            if (celebrate <= 0f) {
+                hits = 0
+                if (balls.size < 12) addBall(w / 2f, height * 0.1f)
+            }
+        }
+    }
+
+    private fun hit(b: Ball) {
+        Sounds.playInstrument(context, Sounds.INSTR_PIANO, b.ci % 7)
+        if (celebrate > 0f) return
+        hits++
+        if (hits >= goal) {
+            celebrate = 2.4f
+            onRound?.invoke()
+        }
+    }
+
+    private fun touchBalls(x: Float, y: Float, fvx: Float, fvy: Float, tap: Boolean) {
+        for (b in balls) {
+            val dx = b.x - x
+            val dy = b.y - y
+            if (sqrt(dx * dx + dy * dy) < b.r * 1.25f) {
+                if (tap) {
+                    b.vy = -(620f + Random.nextInt(200)) * d
+                    b.vx += (Random.nextFloat() - 0.5f) * 260f * d
+                } else {
+                    b.vx = (fvx * 0.5f).coerceIn(-900f * d, 900f * d)
+                    b.vy = (fvy * 0.5f).coerceIn(-900f * d, 900f * d)
+                }
+                b.squash = 0.3f
+                if (b.cool <= 0f) {
+                    b.cool = 0.45f
+                    hit(b)
+                }
+            }
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val x = e.x
+        val y = e.y
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastX = x
+                lastY = y
+                lastT = e.eventTime
+                touchBalls(x, y, 0f, 0f, true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dtS = max(0.001f, (e.eventTime - lastT) / 1000f)
+                val vx = (x - lastX) / dtS
+                val vy = (y - lastY) / dtS
+                lastX = x
+                lastY = y
+                lastT = e.eventTime
+                touchBalls(x, y, vx, vy, false)
+            }
+        }
+        return true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        paintBackground(canvas, bg)
+
+        val gap = 24f * d
+        val x0 = w / 2f - (goal - 1) * gap / 2f
+        for (i in 0 until goal) {
+            paint.style = Paint.Style.FILL
+            paint.color = if (i < hits) Color.parseColor("#FFC93C") else Color.argb(110, 154, 143, 192)
+            canvas.drawCircle(x0 + i * gap, 28f * d, 6f * d, paint)
+        }
+
+        // a soft carpet, with the ghost watching
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor("#C9B8FF")
+        canvas.drawRect(0f, floorY(), w, h, paint)
+        paint.color = Color.parseColor("#B09CF5")
+        canvas.drawRect(0f, floorY(), w, floorY() + 6f * d, paint)
+        drawCuteGhost(canvas, paint, w / 2f, floorY() + 36f * d, 28f * d, clock, if (celebrate > 0f) 1f else 0f)
+
+        for (b in balls) {
+            val air = ((floorY() - (b.y + b.r)) / (h * 0.5f)).coerceIn(0f, 1f)
+            paint.color = Color.argb((60 * (1f - air)).toInt(), 0, 0, 0)
+            helperRect.set(b.x - b.r * (1f - 0.4f * air), floorY() - 3f * d, b.x + b.r * (1f - 0.4f * air), floorY() + 6f * d)
+            canvas.drawOval(helperRect, paint)
+            canvas.save()
+            canvas.scale(1f + 0.3f * b.squash, 1f - 0.3f * b.squash, b.x, b.y + b.r)
+            paint.color = PALETTE[b.ci]
+            canvas.drawCircle(b.x, b.y, b.r, paint)
+            paint.color = Color.argb(70, 255, 255, 255)
+            canvas.drawCircle(b.x - b.r * 0.3f, b.y - b.r * 0.35f, b.r * 0.28f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = b.r * 0.14f
+            paint.color = Color.argb(90, 255, 255, 255)
+            canvas.drawArc(b.x - b.r * 0.75f, b.y - b.r * 0.75f, b.x + b.r * 0.75f, b.y + b.r * 0.75f, 20f, 70f, false, paint)
+            paint.style = Paint.Style.FILL
+            canvas.restore()
+        }
+        if (celebrate > 0f) drawCelebration(canvas, paint, w / 2f, floorY() + 36f * d, clock, d)
+    }
+}
+
+/**
+ * Little cars: the car follows the child's finger left and right on a scrolling road, and collects the stars
+ * that come down. There is nothing to crash into. A button honks the horn. Ten stars give the usual star,
+ * and the next car has a new colour.
+ */
+private class CarsView(context: Context) : GameView(context) {
+
+    private class Star(var x: Float, var y: Float) {
+        var got = 0f
+    }
+
+    private val stars = ArrayList<Star>()
+    private var carX = 0f
+    private var targetX = 0f
+    private var steering = false
+    private var scroll = 0f
+    private var spawnT = 0.4f
+    private var collected = 0
+    private val goal = 10
+    private var celebrate = 0f
+    private var honk = 0f
+    private var colorIdx = 0
+
+    private fun roadL() = width * 0.14f
+    private fun roadR() = width * 0.86f
+    private fun carW() = min(width * 0.2f, 78f * d)
+    private fun carH() = carW() * 1.55f
+    private fun carY() = height * 0.72f
+    private fun hornX() = width - 52f * d
+    private fun hornY() = height - 70f * d
+    private fun hornR() = 32f * d
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        carX = w / 2f
+        targetX = carX
+    }
+
+    override fun step(dt: Float) {
+        val t = min(dt, 0.033f)
+        val speed = 260f * d
+        scroll += speed * t
+        if (honk > 0f) honk = max(0f, honk - t)
+        carX += (targetX - carX) * min(1f, 8f * t)
+        carX = carX.coerceIn(roadL() + carW() / 2f, roadR() - carW() / 2f)
+        spawnT -= t
+        if (spawnT <= 0f && celebrate <= 0f) {
+            spawnT = 0.85f
+            val lo = roadL() + carW() * 0.6f
+            val hi = roadR() - carW() * 0.6f
+            stars.add(Star(lo + Random.nextFloat() * (hi - lo), -30f * d))
+        }
+        val it = stars.iterator()
+        while (it.hasNext()) {
+            val s = it.next()
+            s.y += speed * t
+            if (s.got > 0f) {
+                s.got += t * 3f
+                if (s.got > 1f) it.remove()
+                continue
+            }
+            val dx = s.x - carX
+            val dy = s.y - carY()
+            if (sqrt(dx * dx + dy * dy) < carW() * 0.62f) {
+                s.got = 0.001f
+                collected++
+                Sounds.playInstrument(context, Sounds.INSTR_PIANO, (collected - 1) % 7)
+                if (collected >= goal && celebrate <= 0f) {
+                    celebrate = 2.4f
+                    onRound?.invoke()
+                }
+            } else if (s.y > height + 40f * d) {
+                it.remove()
+            }
+        }
+        if (celebrate > 0f) {
+            celebrate -= t
+            if (celebrate <= 0f) {
+                collected = 0
+                colorIdx++
+            }
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val x = e.x
+        val y = e.y
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val dx = x - hornX()
+                val dy = y - hornY()
+                if (sqrt(dx * dx + dy * dy) < hornR() * 1.3f) {
+                    honk = 0.3f
+                    Sounds.playInstrument(context, Sounds.INSTR_HORN)
+                } else {
+                    steering = true
+                    targetX = x
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (steering) targetX = x
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> steering = false
+        }
+        return true
+    }
+
+    private fun drawStar(c: Canvas, cx: Float, cy: Float, r: Float, alpha: Int) {
+        helperPath.reset()
+        for (k in 0 until 10) {
+            val ang = (-90f + k * 36f) * 0.0174533f
+            val rad = if (k % 2 == 0) r else r * 0.45f
+            val px = cx + cos(ang) * rad
+            val py = cy + sin(ang) * rad
+            if (k == 0) helperPath.moveTo(px, py) else helperPath.lineTo(px, py)
+        }
+        helperPath.close()
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(alpha, 255, 201, 60)
+        c.drawPath(helperPath, paint)
+        paint.color = Color.argb(alpha * 2 / 3, 255, 255, 255)
+        c.drawCircle(cx - r * 0.2f, cy - r * 0.25f, r * 0.15f, paint)
+    }
+
+    private fun drawCar(c: Canvas, cx: Float, cy: Float) {
+        val w = carW()
+        val h = carH()
+        val s = 1f + 0.12f * (honk / 0.3f)
+        c.save()
+        c.scale(s, s, cx, cy)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(60, 0, 0, 0)
+        helperRect.set(cx - w * 0.55f, cy - h * 0.45f + 6f * d, cx + w * 0.55f, cy + h * 0.5f + 8f * d)
+        c.drawRoundRect(helperRect, w * 0.3f, w * 0.3f, paint)
+        // wheels
+        paint.color = Color.parseColor("#2B2540")
+        for (sx in floatArrayOf(-1f, 1f)) for (sy in floatArrayOf(-0.3f, 0.3f)) {
+            helperRect.set(cx + sx * w * 0.56f - w * 0.08f, cy + sy * h - h * 0.11f, cx + sx * w * 0.56f + w * 0.08f, cy + sy * h + h * 0.11f)
+            c.drawRoundRect(helperRect, 4f * d, 4f * d, paint)
+        }
+        // body
+        paint.color = PALETTE[colorIdx % PALETTE.size]
+        helperRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+        c.drawRoundRect(helperRect, w * 0.28f, w * 0.28f, paint)
+        paint.color = Color.argb(60, 255, 255, 255)
+        helperRect.set(cx - w * 0.4f, cy - h * 0.48f, cx + w * 0.4f, cy - h * 0.34f)
+        c.drawRoundRect(helperRect, w * 0.2f, w * 0.2f, paint)
+        // windows
+        paint.color = Color.parseColor("#9ED8FF")
+        helperRect.set(cx - w * 0.36f, cy - h * 0.3f, cx + w * 0.36f, cy - h * 0.06f)
+        c.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
+        helperRect.set(cx - w * 0.32f, cy + h * 0.16f, cx + w * 0.32f, cy + h * 0.32f)
+        c.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
+        // headlights
+        paint.color = Color.parseColor("#FFF3B0")
+        c.drawCircle(cx - w * 0.28f, cy - h * 0.44f, w * 0.07f, paint)
+        c.drawCircle(cx + w * 0.28f, cy - h * 0.44f, w * 0.07f, paint)
+        // the ghost driver
+        drawCuteGhost(c, paint, cx, cy + h * 0.1f, w * 0.2f, clock, 1f)
+        c.restore()
+        if (honk > 0f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3f * d
+            paint.color = Color.argb((255 * honk / 0.3f).toInt(), 255, 255, 255)
+            for (k in 1..2) {
+                helperRect.set(cx - w * (0.7f + 0.25f * k), cy - h * (0.7f + 0.2f * k), cx + w * (0.7f + 0.25f * k), cy - h * 0.2f)
+                c.drawArc(helperRect, 215f, 110f, false, paint)
+            }
+            paint.style = Paint.Style.FILL
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        // grass and road
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor("#8FDB7A")
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.color = Color.parseColor("#4A4A5C")
+        canvas.drawRect(roadL(), 0f, roadR(), h, paint)
+        paint.color = Color.WHITE
+        canvas.drawRect(roadL(), 0f, roadL() + 4f * d, h, paint)
+        canvas.drawRect(roadR() - 4f * d, 0f, roadR(), h, paint)
+        val period = 80f * d
+        var y = (scroll % period) - period
+        while (y < h) {
+            canvas.drawRect(w / 2f - 3f * d, y, w / 2f + 3f * d, y + 42f * d, paint)
+            y += period
+        }
+        // trees at the sides
+        val tp = 170f * d
+        var ty = (scroll * 0.9f % tp) - tp
+        var k = 0
+        while (ty < h + tp) {
+            for (side in 0 until 2) {
+                val tx = if (side == 0) roadL() * 0.5f else (w + roadR()) / 2f
+                val tyy = ty + (if ((k + side) % 2 == 0) 0f else 60f * d)
+                paint.color = Color.parseColor("#8A5A3C")
+                canvas.drawRect(tx - 4f * d, tyy, tx + 4f * d, tyy + 22f * d, paint)
+                paint.color = Color.parseColor("#3FAE5A")
+                canvas.drawCircle(tx, tyy - 6f * d, 20f * d, paint)
+                paint.color = Color.parseColor("#57C574")
+                canvas.drawCircle(tx - 6f * d, tyy - 12f * d, 9f * d, paint)
+            }
+            ty += tp
+            k++
+        }
+
+        // progress dots
+        val gap = 24f * d
+        val x0 = w / 2f - (goal - 1) * gap / 2f
+        for (i in 0 until goal) {
+            paint.color = if (i < collected) Color.parseColor("#FFC93C") else Color.argb(150, 255, 255, 255)
+            canvas.drawCircle(x0 + i * gap, 28f * d, 6f * d, paint)
+        }
+
+        for (s in stars) {
+            if (s.got > 0f) {
+                drawStar(canvas, s.x, s.y - 30f * d * s.got, 16f * d * (1f + s.got), (255 * (1f - s.got)).toInt().coerceIn(0, 255))
+            } else {
+                drawStar(canvas, s.x, s.y, 16f * d, 255)
+            }
+        }
+        drawCar(canvas, carX, carY())
+
+        // the horn button
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(60, 0, 0, 0)
+        canvas.drawCircle(hornX() + 2f * d, hornY() + 4f * d, hornR(), paint)
+        paint.color = if (honk > 0f) Color.parseColor("#FFE27A") else Color.parseColor("#FFC93C")
+        canvas.drawCircle(hornX(), hornY(), hornR(), paint)
+        paint.color = Color.parseColor("#2B2540")
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = 16f * d
+        paint.isFakeBoldText = true
+        canvas.drawText("بيب", hornX(), hornY() + 5.5f * d, paint)
+        paint.isFakeBoldText = false
+        paint.textAlign = Paint.Align.LEFT
+        if (celebrate > 0f) drawCelebration(canvas, paint, w / 2f, carY() - carH() * 0.6f, clock, d)
+    }
+}
+
 /** The learning section: the number games, grouped by age from one year to five. */
 class LearnActivity : Activity() {
+
+    private val stageLabels = HashMap<Int, android.widget.TextView>()
+
+    override fun onResume() {
+        super.onResume()
+        for ((g, label) in stageLabels) {
+            label.text = "المرحلة " + (MiniGames.learnStage(this, g) + 1) + " من " + MiniGames.learnStageCount(g)
+        }
+    }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -3808,6 +4325,12 @@ class LearnActivity : Activity() {
                 val alp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 alp.topMargin = dp(4)
                 cell.addView(age, alp)
+                val stageText = android.widget.TextView(this)
+                stageText.textSize = 12f
+                stageText.setTextColor(Color.parseColor("#5C5675"))
+                stageText.gravity = Gravity.CENTER
+                cell.addView(stageText)
+                stageLabels[game] = stageText
                 cell.setOnClickListener(openGame)
                 val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 clp.setMargins(dp(8), dp(8), dp(8), dp(10))
@@ -3982,6 +4505,33 @@ private class GameTileView(context: Context, private val game: Int) : View(conte
                 drawBookItem(canvas, paint, 1, cx, cy - bob, 0.1f * s)
                 drawBookItem(canvas, paint, 0, cx + 0.27f * s, cy + bob, 0.1f * s)
             }
+            MiniGames.GAME_BALLPIT -> {
+                val cols = intArrayOf(0, 1, 2, 3, 4)
+                for ((k, ci) in cols.withIndex()) {
+                    val bx = cx + (k - 2) * 0.2f * s
+                    val by = cy + 0.14f * s - (if (k % 2 == 0) 0.02f else 0.16f) * s + bob * (if (k % 2 == 0) 1 else -1)
+                    paint.style = Paint.Style.FILL
+                    paint.color = PALETTE[ci % PALETTE.size]
+                    canvas.drawCircle(bx, by, 0.12f * s, paint)
+                    paint.color = Color.argb(80, 255, 255, 255)
+                    canvas.drawCircle(bx - 0.04f * s, by - 0.05f * s, 0.035f * s, paint)
+                }
+            }
+            MiniGames.GAME_CARS -> {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.parseColor("#4A4A5C")
+                helperRect.set(cx - 0.22f * s, cy - 0.38f * s, cx + 0.22f * s, cy + 0.38f * s)
+                canvas.drawRoundRect(helperRect, 6f * d, 6f * d, paint)
+                paint.color = Color.WHITE
+                canvas.drawRect(cx - 0.012f * s, cy - 0.34f * s, cx + 0.012f * s, cy - 0.2f * s, paint)
+                canvas.drawRect(cx - 0.012f * s, cy - 0.1f * s, cx + 0.012f * s, cy + 0.04f * s, paint)
+                paint.color = PALETTE[1]
+                helperRect.set(cx - 0.12f * s, cy + 0.02f * s + bob, cx + 0.12f * s, cy + 0.34f * s + bob)
+                canvas.drawRoundRect(helperRect, 0.06f * s, 0.06f * s, paint)
+                paint.color = Color.parseColor("#9ED8FF")
+                helperRect.set(cx - 0.085f * s, cy + 0.07f * s + bob, cx + 0.085f * s, cy + 0.15f * s + bob)
+                canvas.drawRoundRect(helperRect, 4f * d, 4f * d, paint)
+            }
             MiniGames.GAME_LEARN_HUB -> {
                 paint.style = Paint.Style.FILL
                 paint.color = Color.parseColor("#2E7D5B")
@@ -4070,7 +4620,7 @@ class MiniGamesActivity : Activity() {
         root.background = gameBackground()
 
         val games = intArrayOf(
-            MiniGames.GAME_LEARN_HUB, MiniGames.GAME_PEEKABOO, MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES,
+            MiniGames.GAME_LEARN_HUB, MiniGames.GAME_PEEKABOO, MiniGames.GAME_BALLPIT, MiniGames.GAME_CARS, MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES,
             MiniGames.GAME_SHAPES, MiniGames.GAME_WHICH,
             MiniGames.GAME_COLORS, MiniGames.GAME_TWINS,
             MiniGames.GAME_BUTTERFLY, MiniGames.GAME_BALL,
@@ -4158,6 +4708,8 @@ class MiniGameActivity : Activity() {
             MiniGames.GAME_BAND -> BandView(this)
             MiniGames.GAME_ANIMALS -> AnimalSoundView(this)
             MiniGames.GAME_PEEKABOO -> PeekabooView(this)
+            MiniGames.GAME_BALLPIT -> BallPitView(this)
+            MiniGames.GAME_CARS -> CarsView(this)
             MiniGames.GAME_LEARN_COUNT, MiniGames.GAME_LEARN_MORE, MiniGames.GAME_LEARN_PICK,
             MiniGames.GAME_LEARN_ORDER, MiniGames.GAME_LEARN_ADD, MiniGames.GAME_LEARN_SUB -> LearnView(this, game)
             else -> BubblesView(this)
@@ -4165,7 +4717,7 @@ class MiniGameActivity : Activity() {
         // The instruments and animal-sounds games make their own sounds, so they get no background music.
         mood = when (game) {
             MiniGames.GAME_BAND, MiniGames.GAME_ANIMALS,
-            MiniGames.GAME_LEARN_COUNT, MiniGames.GAME_LEARN_ORDER -> Music.NONE // these play their own notes
+            MiniGames.GAME_LEARN_COUNT, MiniGames.GAME_LEARN_ORDER, MiniGames.GAME_BALLPIT -> Music.NONE // these play their own sounds
             MiniGames.GAME_BUBBLES, MiniGames.GAME_GHOST_BUBBLES, MiniGames.GAME_BALL,
             MiniGames.GAME_BUTTERFLY -> Music.SUNNY
             MiniGames.GAME_SHAPES, MiniGames.GAME_COLORS, MiniGames.GAME_WHICH,

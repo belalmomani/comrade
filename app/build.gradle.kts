@@ -50,8 +50,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // Increase both numbers with every update uploaded to Google Play.
-        versionCode = 55
-        versionName = "7.1"
+        versionCode = 56
+        versionName = "7.2"
         buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
         buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
