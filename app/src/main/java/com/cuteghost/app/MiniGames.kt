@@ -69,6 +69,7 @@ object MiniGames {
         GAME_LEARN_MORE -> 4
         GAME_LEARN_PICK -> 5
         GAME_LEARN_ORDER -> 6
+        GAME_CARS -> 4
         else -> 5
     }
 
@@ -950,6 +951,7 @@ private class CountingView(context: Context) : GameView(context) {
                         onRound?.invoke()
                     } else {
                         turn = 0.9f
+                        Cheer.correct(context)
                     }
                 }
                 break
@@ -1256,6 +1258,7 @@ private class ClassroomView(context: Context) : GameView(context) {
             teacherJoy = 1.2f
             correct++
             Sounds.play(context, Snd.POP)
+            if (correct < goal) Cheer.correct(context)
             if (correct >= goal) {
                 celebrate = 2.6f
                 onRound?.invoke()
@@ -1970,6 +1973,7 @@ private class WhichShapeView(context: Context) : GameView(context) {
                     joy = 1.3f
                     correct++
                     Sounds.play(context, Snd.POP)
+                    if (correct < goal) Cheer.correct(context)
                     if (correct >= goal) {
                         celebrate = 2.4f
                         onRound?.invoke()
@@ -2127,6 +2131,7 @@ private class TwinsView(context: Context) : GameView(context) {
                         first = -1
                         pairsLeft--
                         Sounds.play(context, Snd.POP)
+                        if (pairsLeft > 0) Cheer.correct(context)
                         if (pairsLeft <= 0) {
                             celebrate = 2.4f
                             onRound?.invoke()
@@ -3464,6 +3469,7 @@ private class LearnView(context: Context, private val game: Int) : GameView(cont
             onRound?.invoke()
         } else {
             holdT = 1.3f
+            Cheer.correct(context)
         }
     }
 
@@ -4004,9 +4010,10 @@ private class BallPitView(context: Context) : GameView(context) {
 }
 
 /**
- * Little cars: the car follows the child's finger left and right on a scrolling road, and collects the stars
- * that come down. There is nothing to crash into. A button honks the horn. Ten stars give the usual star,
- * and the next car has a new colour.
+ * Little cars, slow and gentle: the child's finger steers the first car left and right on a road, and it collects
+ * the stars that come down. There is nothing to crash into, and a button honks the horn. Four stages that grow
+ * like the other games: the car alone, then a second car follows it, then a third, then a small truck.
+ * Ten stars give the usual star.
  */
 private class CarsView(context: Context) : GameView(context) {
 
@@ -4015,22 +4022,34 @@ private class CarsView(context: Context) : GameView(context) {
     }
 
     private val stars = ArrayList<Star>()
+    private var stage = MiniGames.learnStage(context, MiniGames.GAME_CARS)
     private var carX = 0f
     private var targetX = 0f
     private var steering = false
     private var scroll = 0f
-    private var spawnT = 0.4f
+    private var spawnT = 0.6f
     private var collected = 0
     private val goal = 10
     private var celebrate = 0f
     private var honk = 0f
     private var colorIdx = 0
+    private var newVehicle = 0f
 
+    // where the first car has been, so the ones behind follow the same path
+    private val histX = FloatArray(512)
+    private val histT = FloatArray(512)
+    private var histHead = 0
+    private var histCount = 0
+    private var timeNow = 0f
+
+    private fun vehicles() = stage + 1
     private fun roadL() = width * 0.14f
     private fun roadR() = width * 0.86f
-    private fun carW() = min(width * 0.2f, 78f * d)
+    private fun carW() = min(width * 0.17f, 64f * d)
     private fun carH() = carW() * 1.55f
-    private fun carY() = height * 0.72f
+    private fun carY() = height * 0.42f
+    private fun speed() = 150f * d
+    private fun offset(k: Int) = carH() * 1.12f * k + (if (k == 3) carH() * 0.14f else 0f)
     private fun hornX() = width - 52f * d
     private fun hornY() = height - 70f * d
     private fun hornR() = 32f * d
@@ -4041,46 +4060,75 @@ private class CarsView(context: Context) : GameView(context) {
         targetX = carX
     }
 
+    private fun xAt(ago: Float): Float {
+        val target = timeNow - ago
+        var i = histHead
+        var n = 0
+        while (n < histCount) {
+            i = (i - 1 + histX.size) % histX.size
+            if (histT[i] <= target) return histX[i]
+            n++
+        }
+        return if (histCount > 0) histX[(histHead - histCount + histX.size) % histX.size] else carX
+    }
+
+    private fun vehX(k: Int): Float = if (k == 0) carX else xAt(offset(k) / speed())
+    private fun vehY(k: Int): Float = carY() + offset(k)
+
     override fun step(dt: Float) {
         val t = min(dt, 0.033f)
-        val speed = 260f * d
-        scroll += speed * t
+        timeNow += t
+        scroll += speed() * t
         if (honk > 0f) honk = max(0f, honk - t)
-        carX += (targetX - carX) * min(1f, 8f * t)
+        if (newVehicle > 0f) newVehicle = max(0f, newVehicle - t)
+        carX += (targetX - carX) * min(1f, 6f * t)
         carX = carX.coerceIn(roadL() + carW() / 2f, roadR() - carW() / 2f)
+        histX[histHead] = carX
+        histT[histHead] = timeNow
+        histHead = (histHead + 1) % histX.size
+        if (histCount < histX.size) histCount++
+
         spawnT -= t
         if (spawnT <= 0f && celebrate <= 0f) {
-            spawnT = 0.85f
+            spawnT = 1.0f
             val lo = roadL() + carW() * 0.6f
             val hi = roadR() - carW() * 0.6f
             stars.add(Star(lo + Random.nextFloat() * (hi - lo), -30f * d))
         }
-        val it = stars.iterator()
-        while (it.hasNext()) {
-            val s = it.next()
-            s.y += speed * t
+        val iter = stars.iterator()
+        while (iter.hasNext()) {
+            val s = iter.next()
+            s.y += speed() * t
             if (s.got > 0f) {
                 s.got += t * 3f
-                if (s.got > 1f) it.remove()
+                if (s.got > 1f) iter.remove()
                 continue
             }
-            val dx = s.x - carX
-            val dy = s.y - carY()
-            if (sqrt(dx * dx + dy * dy) < carW() * 0.62f) {
+            var hitIt = false
+            for (k in 0 until vehicles()) {
+                val dx = s.x - vehX(k)
+                val dy = s.y - vehY(k)
+                if (sqrt(dx * dx + dy * dy) < carW() * 0.62f) hitIt = true
+            }
+            if (hitIt) {
                 s.got = 0.001f
                 collected++
                 Sounds.playInstrument(context, Sounds.INSTR_PIANO, (collected - 1) % 7)
                 if (collected >= goal && celebrate <= 0f) {
                     celebrate = 2.4f
+                    MiniGames.learnRoundDone(context, MiniGames.GAME_CARS)
                     onRound?.invoke()
                 }
             } else if (s.y > height + 40f * d) {
-                it.remove()
+                iter.remove()
             }
         }
         if (celebrate > 0f) {
             celebrate -= t
             if (celebrate <= 0f) {
+                val old = stage
+                stage = MiniGames.learnStage(context, MiniGames.GAME_CARS)
+                if (stage > old) newVehicle = 1.2f
                 collected = 0
                 colorIdx++
             }
@@ -4125,52 +4173,80 @@ private class CarsView(context: Context) : GameView(context) {
         c.drawCircle(cx - r * 0.2f, cy - r * 0.25f, r * 0.15f, paint)
     }
 
-    private fun drawCar(c: Canvas, cx: Float, cy: Float) {
+    private fun drawCar(c: Canvas, cx: Float, cy: Float, color: Int, grow: Float) {
         val w = carW()
         val h = carH()
-        val s = 1f + 0.12f * (honk / 0.3f)
+        val s = grow * (1f + 0.12f * (honk / 0.3f))
         c.save()
         c.scale(s, s, cx, cy)
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(60, 0, 0, 0)
         helperRect.set(cx - w * 0.55f, cy - h * 0.45f + 6f * d, cx + w * 0.55f, cy + h * 0.5f + 8f * d)
         c.drawRoundRect(helperRect, w * 0.3f, w * 0.3f, paint)
-        // wheels
         paint.color = Color.parseColor("#2B2540")
         for (sx in floatArrayOf(-1f, 1f)) for (sy in floatArrayOf(-0.3f, 0.3f)) {
             helperRect.set(cx + sx * w * 0.56f - w * 0.08f, cy + sy * h - h * 0.11f, cx + sx * w * 0.56f + w * 0.08f, cy + sy * h + h * 0.11f)
             c.drawRoundRect(helperRect, 4f * d, 4f * d, paint)
         }
-        // body
-        paint.color = PALETTE[colorIdx % PALETTE.size]
+        paint.color = color
         helperRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
         c.drawRoundRect(helperRect, w * 0.28f, w * 0.28f, paint)
         paint.color = Color.argb(60, 255, 255, 255)
         helperRect.set(cx - w * 0.4f, cy - h * 0.48f, cx + w * 0.4f, cy - h * 0.34f)
         c.drawRoundRect(helperRect, w * 0.2f, w * 0.2f, paint)
-        // windows
         paint.color = Color.parseColor("#9ED8FF")
         helperRect.set(cx - w * 0.36f, cy - h * 0.3f, cx + w * 0.36f, cy - h * 0.06f)
         c.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
         helperRect.set(cx - w * 0.32f, cy + h * 0.16f, cx + w * 0.32f, cy + h * 0.32f)
         c.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
-        // headlights
         paint.color = Color.parseColor("#FFF3B0")
         c.drawCircle(cx - w * 0.28f, cy - h * 0.44f, w * 0.07f, paint)
         c.drawCircle(cx + w * 0.28f, cy - h * 0.44f, w * 0.07f, paint)
-        // the ghost driver
         drawCuteGhost(c, paint, cx, cy + h * 0.1f, w * 0.2f, clock, 1f)
         c.restore()
-        if (honk > 0f) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 3f * d
-            paint.color = Color.argb((255 * honk / 0.3f).toInt(), 255, 255, 255)
-            for (k in 1..2) {
-                helperRect.set(cx - w * (0.7f + 0.25f * k), cy - h * (0.7f + 0.2f * k), cx + w * (0.7f + 0.25f * k), cy - h * 0.2f)
-                c.drawArc(helperRect, 215f, 110f, false, paint)
-            }
-            paint.style = Paint.Style.FILL
+    }
+
+    /** A small truck: a coloured cab in front and an open box behind it with a few toys in it. */
+    private fun drawTruck(c: Canvas, cx: Float, cy: Float, color: Int, grow: Float) {
+        val w = carW() * 1.1f
+        val h = carH() * 1.3f
+        val s = grow * (1f + 0.12f * (honk / 0.3f))
+        c.save()
+        c.scale(s, s, cx, cy)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(60, 0, 0, 0)
+        helperRect.set(cx - w * 0.55f, cy - h * 0.5f + 6f * d, cx + w * 0.55f, cy + h * 0.5f + 8f * d)
+        c.drawRoundRect(helperRect, w * 0.2f, w * 0.2f, paint)
+        paint.color = Color.parseColor("#2B2540")
+        for (sy in floatArrayOf(-0.36f, 0.22f, 0.4f)) for (sx in floatArrayOf(-1f, 1f)) {
+            helperRect.set(cx + sx * w * 0.54f - w * 0.08f, cy + sy * h - h * 0.07f, cx + sx * w * 0.54f + w * 0.08f, cy + sy * h + h * 0.07f)
+            c.drawRoundRect(helperRect, 4f * d, 4f * d, paint)
         }
+        // the open box
+        paint.color = Color.parseColor("#FFF3D6")
+        helperRect.set(cx - w * 0.47f, cy - h / 2f + h * 0.38f, cx + w * 0.47f, cy + h / 2f)
+        c.drawRoundRect(helperRect, w * 0.12f, w * 0.12f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f * d
+        paint.color = Color.parseColor("#E5A91E")
+        c.drawRoundRect(helperRect, w * 0.12f, w * 0.12f, paint)
+        paint.style = Paint.Style.FILL
+        for (k in 0 until 3) {
+            paint.color = PALETTE[k]
+            c.drawCircle(cx + (k - 1) * w * 0.24f, cy + h * 0.22f + (if (k == 1) -h * 0.06f else 0f), w * 0.1f, paint)
+        }
+        // the cab
+        paint.color = color
+        helperRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy - h / 2f + h * 0.36f)
+        c.drawRoundRect(helperRect, w * 0.24f, w * 0.24f, paint)
+        paint.color = Color.parseColor("#9ED8FF")
+        helperRect.set(cx - w * 0.36f, cy - h / 2f + h * 0.1f, cx + w * 0.36f, cy - h / 2f + h * 0.24f)
+        c.drawRoundRect(helperRect, 8f * d, 8f * d, paint)
+        paint.color = Color.parseColor("#FFF3B0")
+        c.drawCircle(cx - w * 0.3f, cy - h / 2f + h * 0.04f, w * 0.07f, paint)
+        c.drawCircle(cx + w * 0.3f, cy - h / 2f + h * 0.04f, w * 0.07f, paint)
+        drawCuteGhost(c, paint, cx, cy - h / 2f + h * 0.32f, w * 0.17f, clock, 1f)
+        c.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -4191,7 +4267,6 @@ private class CarsView(context: Context) : GameView(context) {
             canvas.drawRect(w / 2f - 3f * d, y, w / 2f + 3f * d, y + 42f * d, paint)
             y += period
         }
-        // trees at the sides
         val tp = 170f * d
         var ty = (scroll * 0.9f % tp) - tp
         var k = 0
@@ -4210,7 +4285,6 @@ private class CarsView(context: Context) : GameView(context) {
             k++
         }
 
-        // progress dots
         val gap = 24f * d
         val x0 = w / 2f - (goal - 1) * gap / 2f
         for (i in 0 until goal) {
@@ -4218,14 +4292,30 @@ private class CarsView(context: Context) : GameView(context) {
             canvas.drawCircle(x0 + i * gap, 28f * d, 6f * d, paint)
         }
 
-        for (s in stars) {
-            if (s.got > 0f) {
-                drawStar(canvas, s.x, s.y - 30f * d * s.got, 16f * d * (1f + s.got), (255 * (1f - s.got)).toInt().coerceIn(0, 255))
+        for (st in stars) {
+            if (st.got > 0f) {
+                drawStar(canvas, st.x, st.y - 30f * d * st.got, 16f * d * (1f + st.got), (255 * (1f - st.got)).toInt().coerceIn(0, 255))
             } else {
-                drawStar(canvas, s.x, s.y, 16f * d, 255)
+                drawStar(canvas, st.x, st.y, 16f * d, 255)
             }
         }
-        drawCar(canvas, carX, carY())
+
+        // the convoy: the last vehicle first, so the first car is on top
+        for (v in vehicles() - 1 downTo 0) {
+            val grow = if (v == vehicles() - 1 && newVehicle > 0f) (1f - newVehicle / 1.2f).coerceIn(0.15f, 1f) else 1f
+            val color = PALETTE[(colorIdx + v * 2) % PALETTE.size]
+            if (v == 3) drawTruck(canvas, vehX(v), vehY(v), color, grow) else drawCar(canvas, vehX(v), vehY(v), color, grow)
+        }
+        if (honk > 0f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 3f * d
+            paint.color = Color.argb((255 * honk / 0.3f).toInt(), 255, 255, 255)
+            for (j in 1..2) {
+                helperRect.set(carX - carW() * (0.7f + 0.25f * j), carY() - carH() * (0.7f + 0.2f * j), carX + carW() * (0.7f + 0.25f * j), carY() - carH() * 0.2f)
+                canvas.drawArc(helperRect, 215f, 110f, false, paint)
+            }
+            paint.style = Paint.Style.FILL
+        }
 
         // the horn button
         paint.style = Paint.Style.FILL
@@ -4728,7 +4818,8 @@ class MiniGameActivity : Activity() {
         view.onRound = {
             rounds += 1
             MiniGames.roundDone(this, game)
-            Music.win(this)
+            // right answers and finished rounds get applause and a spoken "bravo"; the instrument games keep their jingle
+            if (game == MiniGames.GAME_BAND || game == MiniGames.GAME_ANIMALS) Music.win(this) else Cheer.roundDone(this)
         }
         view.onStar = {
             Album.unlock(this, "discover_golden_bubble")
@@ -4749,6 +4840,7 @@ class MiniGameActivity : Activity() {
         setContentView(root)
         Edge.apply(this)
         InterstitialAds.preload(this)
+        Cheer.warmUp(this)
     }
 
     override fun onResume() {

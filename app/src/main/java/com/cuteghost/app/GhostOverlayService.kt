@@ -346,6 +346,7 @@ class GhostOverlayService : Service(), GhostWindow.Host, EggWindow.Host,
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        GhostVoice.warmUp(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

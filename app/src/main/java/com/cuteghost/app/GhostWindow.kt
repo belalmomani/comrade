@@ -595,6 +595,8 @@ class GhostWindow(
 
         feeding = true
         currentMode = mode
+        // At meal time the hungry ghost asks for food by voice, once for each meal
+        if (mode == FeedView.Mode.FOOD) GhostVoice.askForFood(context, id, nextFoodAt, scale < 0.99f)
         f.visibility = View.VISIBLE
         f.begin(winW, winH, bubbleH, trayH, mode)
         ghost.setFeedState(
