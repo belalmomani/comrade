@@ -228,6 +228,7 @@ object Sounds {
     const val INSTR_TRUMPET = 5
     const val INSTR_PIANO = 6
     const val INSTR_HORN = 7
+    const val INSTR_BUMP = 8
 
     private val pianoNotes = floatArrayOf(523.25f, 587.33f, 659.25f, 698.46f, 783.99f, 880.00f, 987.77f)
 
@@ -305,6 +306,7 @@ object Sounds {
             INSTR_TRUMPET -> 650
             INSTR_PIANO -> 1000
             INSTR_HORN -> 520
+            INSTR_BUMP -> 300
             else -> 800
         }
         val b = FloatArray(RATE * ms / 1000)
@@ -322,6 +324,11 @@ object Sounds {
                 partial(b, 0, 1000, 1760f, 0.3f, 4f)
                 partial(b, 0, 800, 2429f, 0.22f, 5f)
                 partial(b, 0, 500, 4752f, 0.12f, 8f)
+            }
+            INSTR_BUMP -> {
+                // a soft, funny "bonk" when two cars touch
+                hit(b, 0, 200, 240f, 70f, 0.5f, 14f)
+                snap(b, 0, 25, 0.12f, 90f)
             }
             INSTR_HORN -> {
                 // a friendly little car horn: two quick "beep"s

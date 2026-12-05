@@ -69,7 +69,7 @@ object MiniGames {
         GAME_LEARN_MORE -> 4
         GAME_LEARN_PICK -> 5
         GAME_LEARN_ORDER -> 6
-        GAME_CARS -> 4
+        GAME_CARS -> 5
         else -> 5
     }
 
@@ -4010,10 +4010,10 @@ private class BallPitView(context: Context) : GameView(context) {
 }
 
 /**
- * Little cars, slow and gentle: the child's finger steers the first car left and right on a road, and it collects
- * the stars that come down. There is nothing to crash into, and a button honks the horn. Four stages that grow
- * like the other games: the car alone, then a second car follows it, then a third, then a small truck.
- * Ten stars give the usual star.
+ * Little cars, slow and gentle: the child's finger steers the car left and right on a road with three lanes.
+ * Stars come down to collect, and other cars and trucks drive along: bumping into one costs a star, so the child
+ * learns to steer away. There is always at least one free lane. Five stages: the car alone, one car at a time,
+ * up to two cars at a time, cars and a small truck, and a little faster. Ten stars give the usual star.
  */
 private class CarsView(context: Context) : GameView(context) {
 
@@ -4021,35 +4021,35 @@ private class CarsView(context: Context) : GameView(context) {
         var got = 0f
     }
 
+    private class Other(val x: Float, var y: Float, val truck: Boolean, val color: Int)
+
     private val stars = ArrayList<Star>()
+    private val others = ArrayList<Other>()
     private var stage = MiniGames.learnStage(context, MiniGames.GAME_CARS)
     private var carX = 0f
     private var targetX = 0f
     private var steering = false
     private var scroll = 0f
-    private var spawnT = 0.6f
+    private var eventDist = 0f
+    private var eventIdx = 0
     private var collected = 0
     private val goal = 10
     private var celebrate = 0f
     private var honk = 0f
     private var colorIdx = 0
-    private var newVehicle = 0f
+    private var invul = 0f
+    private var shake = 0f
+    private var oops = 0f
 
-    // where the first car has been, so the ones behind follow the same path
-    private val histX = FloatArray(512)
-    private val histT = FloatArray(512)
-    private var histHead = 0
-    private var histCount = 0
-    private var timeNow = 0f
-
-    private fun vehicles() = stage + 1
     private fun roadL() = width * 0.14f
     private fun roadR() = width * 0.86f
-    private fun carW() = min(width * 0.17f, 64f * d)
+    private fun laneW() = (roadR() - roadL()) / 3f
+    private fun laneX(i: Int) = roadL() + laneW() * (i + 0.5f)
+    private fun carW() = min(laneW() * 0.72f, 64f * d)
     private fun carH() = carW() * 1.55f
-    private fun carY() = height * 0.42f
-    private fun speed() = 150f * d
-    private fun offset(k: Int) = carH() * 1.12f * k + (if (k == 3) carH() * 0.14f else 0f)
+    private fun carY() = height * 0.74f
+    private fun speed() = (if (stage >= 4) 165f else 130f) * d
+    private fun rowGap() = carH() * (if (stage >= 4) 2.4f else 2.9f)
     private fun hornX() = width - 52f * d
     private fun hornY() = height - 70f * d
     private fun hornR() = 32f * d
@@ -4060,75 +4060,97 @@ private class CarsView(context: Context) : GameView(context) {
         targetX = carX
     }
 
-    private fun xAt(ago: Float): Float {
-        val target = timeNow - ago
-        var i = histHead
-        var n = 0
-        while (n < histCount) {
-            i = (i - 1 + histX.size) % histX.size
-            if (histT[i] <= target) return histX[i]
-            n++
-        }
-        return if (histCount > 0) histX[(histHead - histCount + histX.size) % histX.size] else carX
+    private fun spawnStars() {
+        stars.add(Star(laneX(Random.nextInt(3)) + (Random.nextFloat() - 0.5f) * laneW() * 0.3f, -30f * d))
     }
 
-    private fun vehX(k: Int): Float = if (k == 0) carX else xAt(offset(k) / speed())
-    private fun vehY(k: Int): Float = carY() + offset(k)
+    /** A row of traffic: one or two vehicles, never all three lanes, so there is always a way through. */
+    private fun spawnRow() {
+        if (stage == 1 && Random.nextFloat() < 0.25f) return
+        val count = if (stage >= 2 && Random.nextFloat() < 0.5f) 2 else 1
+        val lanes = (0 until 3).shuffled().take(count)
+        for (lane in lanes) {
+            val truck = stage >= 3 && Random.nextFloat() < 0.35f
+            var ci = Random.nextInt(PALETTE.size)
+            if (ci == colorIdx % PALETTE.size) ci = (ci + 1) % PALETTE.size
+            others.add(Other(laneX(lane), -carH() * 1.4f, truck, PALETTE[ci]))
+        }
+    }
+
+    private fun bump(o: Other) {
+        invul = 1.6f
+        shake = 0.5f
+        oops = 0.9f
+        collected = max(0, collected - 1)
+        val dir = if (carX >= o.x) 1f else -1f
+        carX += dir * carW() * 0.5f
+        targetX = carX
+        Sounds.playInstrument(context, Sounds.INSTR_BUMP)
+    }
 
     override fun step(dt: Float) {
         val t = min(dt, 0.033f)
-        timeNow += t
         scroll += speed() * t
         if (honk > 0f) honk = max(0f, honk - t)
-        if (newVehicle > 0f) newVehicle = max(0f, newVehicle - t)
+        if (invul > 0f) invul = max(0f, invul - t)
+        if (shake > 0f) shake = max(0f, shake - t)
+        if (oops > 0f) oops = max(0f, oops - t)
         carX += (targetX - carX) * min(1f, 6f * t)
         carX = carX.coerceIn(roadL() + carW() / 2f, roadR() - carW() / 2f)
-        histX[histHead] = carX
-        histT[histHead] = timeNow
-        histHead = (histHead + 1) % histX.size
-        if (histCount < histX.size) histCount++
 
-        spawnT -= t
-        if (spawnT <= 0f && celebrate <= 0f) {
-            spawnT = 1.0f
-            val lo = roadL() + carW() * 0.6f
-            val hi = roadR() - carW() * 0.6f
-            stars.add(Star(lo + Random.nextFloat() * (hi - lo), -30f * d))
+        // things arrive at a steady distance: stars in between the rows of traffic
+        if (celebrate <= 0f) {
+            eventDist += speed() * t
+            if (eventDist >= rowGap() / 2f) {
+                eventDist -= rowGap() / 2f
+                eventIdx++
+                if (stage > 0 && eventIdx % 2 == 0) spawnRow() else spawnStars()
+            }
         }
-        val iter = stars.iterator()
-        while (iter.hasNext()) {
-            val s = iter.next()
+
+        val oi = others.iterator()
+        while (oi.hasNext()) {
+            val o = oi.next()
+            o.y += speed() * t
+            if (o.y > height + carH() * 1.6f) {
+                oi.remove()
+                continue
+            }
+            if (invul <= 0f && celebrate <= 0f) {
+                val ow = if (o.truck) carW() * 1.1f else carW()
+                val oh = if (o.truck) carH() * 1.3f else carH()
+                if (abs(o.x - carX) < (ow + carW()) * 0.42f && abs(o.y - carY()) < (oh + carH()) * 0.45f) bump(o)
+            }
+        }
+
+        val si = stars.iterator()
+        while (si.hasNext()) {
+            val s = si.next()
             s.y += speed() * t
             if (s.got > 0f) {
                 s.got += t * 3f
-                if (s.got > 1f) iter.remove()
+                if (s.got > 1f) si.remove()
                 continue
             }
-            var hitIt = false
-            for (k in 0 until vehicles()) {
-                val dx = s.x - vehX(k)
-                val dy = s.y - vehY(k)
-                if (sqrt(dx * dx + dy * dy) < carW() * 0.62f) hitIt = true
-            }
-            if (hitIt) {
+            val dx = s.x - carX
+            val dy = s.y - carY()
+            if (sqrt(dx * dx + dy * dy) < carW() * 0.62f) {
                 s.got = 0.001f
                 collected++
-                Sounds.playInstrument(context, Sounds.INSTR_PIANO, (collected - 1) % 7)
+                Sounds.playInstrument(context, Sounds.INSTR_PIANO, (collected - 1).coerceAtLeast(0) % 7)
                 if (collected >= goal && celebrate <= 0f) {
                     celebrate = 2.4f
                     MiniGames.learnRoundDone(context, MiniGames.GAME_CARS)
                     onRound?.invoke()
                 }
             } else if (s.y > height + 40f * d) {
-                iter.remove()
+                si.remove()
             }
         }
         if (celebrate > 0f) {
             celebrate -= t
             if (celebrate <= 0f) {
-                val old = stage
                 stage = MiniGames.learnStage(context, MiniGames.GAME_CARS)
-                if (stage > old) newVehicle = 1.2f
                 collected = 0
                 colorIdx++
             }
@@ -4173,10 +4195,10 @@ private class CarsView(context: Context) : GameView(context) {
         c.drawCircle(cx - r * 0.2f, cy - r * 0.25f, r * 0.15f, paint)
     }
 
-    private fun drawCar(c: Canvas, cx: Float, cy: Float, color: Int, grow: Float) {
+    private fun drawCar(c: Canvas, cx: Float, cy: Float, color: Int, bounce: Float) {
         val w = carW()
         val h = carH()
-        val s = grow * (1f + 0.12f * (honk / 0.3f))
+        val s = 1f + 0.12f * bounce
         c.save()
         c.scale(s, s, cx, cy)
         paint.style = Paint.Style.FILL
@@ -4207,12 +4229,9 @@ private class CarsView(context: Context) : GameView(context) {
     }
 
     /** A small truck: a coloured cab in front and an open box behind it with a few toys in it. */
-    private fun drawTruck(c: Canvas, cx: Float, cy: Float, color: Int, grow: Float) {
+    private fun drawTruck(c: Canvas, cx: Float, cy: Float, color: Int) {
         val w = carW() * 1.1f
         val h = carH() * 1.3f
-        val s = grow * (1f + 0.12f * (honk / 0.3f))
-        c.save()
-        c.scale(s, s, cx, cy)
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(60, 0, 0, 0)
         helperRect.set(cx - w * 0.55f, cy - h * 0.5f + 6f * d, cx + w * 0.55f, cy + h * 0.5f + 8f * d)
@@ -4222,7 +4241,6 @@ private class CarsView(context: Context) : GameView(context) {
             helperRect.set(cx + sx * w * 0.54f - w * 0.08f, cy + sy * h - h * 0.07f, cx + sx * w * 0.54f + w * 0.08f, cy + sy * h + h * 0.07f)
             c.drawRoundRect(helperRect, 4f * d, 4f * d, paint)
         }
-        // the open box
         paint.color = Color.parseColor("#FFF3D6")
         helperRect.set(cx - w * 0.47f, cy - h / 2f + h * 0.38f, cx + w * 0.47f, cy + h / 2f)
         c.drawRoundRect(helperRect, w * 0.12f, w * 0.12f, paint)
@@ -4235,7 +4253,6 @@ private class CarsView(context: Context) : GameView(context) {
             paint.color = PALETTE[k]
             c.drawCircle(cx + (k - 1) * w * 0.24f, cy + h * 0.22f + (if (k == 1) -h * 0.06f else 0f), w * 0.1f, paint)
         }
-        // the cab
         paint.color = color
         helperRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy - h / 2f + h * 0.36f)
         c.drawRoundRect(helperRect, w * 0.24f, w * 0.24f, paint)
@@ -4246,13 +4263,12 @@ private class CarsView(context: Context) : GameView(context) {
         c.drawCircle(cx - w * 0.3f, cy - h / 2f + h * 0.04f, w * 0.07f, paint)
         c.drawCircle(cx + w * 0.3f, cy - h / 2f + h * 0.04f, w * 0.07f, paint)
         drawCuteGhost(c, paint, cx, cy - h / 2f + h * 0.32f, w * 0.17f, clock, 1f)
-        c.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        // grass and road
+        // grass and a three-lane road
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#8FDB7A")
         canvas.drawRect(0f, 0f, w, h, paint)
@@ -4264,7 +4280,10 @@ private class CarsView(context: Context) : GameView(context) {
         val period = 80f * d
         var y = (scroll % period) - period
         while (y < h) {
-            canvas.drawRect(w / 2f - 3f * d, y, w / 2f + 3f * d, y + 42f * d, paint)
+            for (lane in 1..2) {
+                val lx = roadL() + laneW() * lane
+                canvas.drawRect(lx - 2.5f * d, y, lx + 2.5f * d, y + 42f * d, paint)
+            }
             y += period
         }
         val tp = 170f * d
@@ -4299,12 +4318,26 @@ private class CarsView(context: Context) : GameView(context) {
                 drawStar(canvas, st.x, st.y, 16f * d, 255)
             }
         }
+        for (o in others) {
+            if (o.truck) drawTruck(canvas, o.x, o.y, o.color) else drawCar(canvas, o.x, o.y, o.color, 0f)
+        }
 
-        // the convoy: the last vehicle first, so the first car is on top
-        for (v in vehicles() - 1 downTo 0) {
-            val grow = if (v == vehicles() - 1 && newVehicle > 0f) (1f - newVehicle / 1.2f).coerceIn(0.15f, 1f) else 1f
-            val color = PALETTE[(colorIdx + v * 2) % PALETTE.size]
-            if (v == 3) drawTruck(canvas, vehX(v), vehY(v), color, grow) else drawCar(canvas, vehX(v), vehY(v), color, grow)
+        // the child's car: it shakes and blinks after a bump
+        val px = carX + (if (shake > 0f) sin(clock * 60f) * 4f * d * (shake / 0.5f) else 0f)
+        val hidden = invul > 0f && celebrate <= 0f && ((invul * 10f).toInt() % 2 == 0)
+        if (!hidden) drawCar(canvas, px, carY(), PALETTE[colorIdx % PALETTE.size], honk / 0.3f)
+        if (oops > 0f) {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            helperRect.set(px - 34f * d, carY() - carH() * 0.8f - 30f * d, px + 34f * d, carY() - carH() * 0.8f)
+            canvas.drawRoundRect(helperRect, 14f * d, 14f * d, paint)
+            paint.color = Color.parseColor("#E5484D")
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 20f * d
+            paint.isFakeBoldText = true
+            canvas.drawText("أوه!", px, carY() - carH() * 0.8f - 8f * d, paint)
+            paint.isFakeBoldText = false
+            paint.textAlign = Paint.Align.LEFT
         }
         if (honk > 0f) {
             paint.style = Paint.Style.STROKE

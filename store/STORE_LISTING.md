@@ -14,7 +14,7 @@
 • بيوت وغرف تزيّنها بالأثاث والألوان، وخزانة قبعات وأوشحة وأجنحة.
 • ألعاب قصيرة وبسيطة: أرجوحة، زحليقة، منطاد النجوم، وغيرها.
 • قسم تعليمي للأرقام: العدّ بصوت من 1 إلى 10 على مراحل، أيهما أكثر، ترتيب الأرقام، وجمع وطرح سهلان، لأعمار من سنة إلى 5 سنوات.
-• بركة كرات ملوّنة تقفز، وسيارات صغيرة بطيئة (سيارة ثم سيارتان ثم ثلاث ثم شاحنة) تجمع النجوم، بتحكم سهل جدًا.
+• بركة كرات ملوّنة تقفز، ولعبة سيارات بطيئة تتفادى فيها السيارات الأخرى وتجمع النجوم، وتزيد السيارات مع المراحل، بتحكم سهل جدًا.
 • تصفيق وكلمة «برافو» عند كل إجابة صحيحة.
 • وضع لطيف للصغار: لا مرض ولا خسارة، ولا يختفي الشبح.
 • «للأهل»: وقت لعب تحدده أنت، وبوابة بسؤال حسابي، وإعدادات للتحكم.
@@ -35,7 +35,7 @@ Cute Ghost is a cheerful companion for little children (ages 5 and under) that l
 • Decorate houses and rooms with furniture and colours; hats, scarves and wings in the wardrobe.
 • Short, simple games: swing, slide, star balloon and more.
 • A learning section with number games: counting out loud from 1 to 10 in stages, more or fewer, numbers in order, and easy adding and taking away, for ages 1 to 5.
-• A ball pit with bouncing coloured balls, and slow little cars (one car, then two, three, then a small truck) that collect stars, with very easy controls.
+• A ball pit with bouncing coloured balls, and a slow little-car game where you steer away from other cars and collect stars, with more traffic as the stages grow, with very easy controls.
 • Applause and a spoken "bravo" for every right answer.
 • Gentle mode for the smallest: nobody gets sick or lost.
 • For parents: play time you choose, a math-question parent gate and controls.
